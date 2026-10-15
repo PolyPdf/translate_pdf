@@ -2,6 +2,8 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 
+import pymupdf
+
 from ..model.constant import STEP_FILE_NAME
 from ..model.metadata import (
     PageMetadata,
@@ -12,16 +14,22 @@ from ..model.metadata import (
 )
 
 
-def extract_text_metadata(page: TextPage) -> list[TextMetadata]:
+def extract_text_metadata(
+    page: TextPage,
+    text_page: pymupdf.TextPage | None = None,
+) -> list[TextMetadata]:
     return [
         _build_text_metadata(span)
-        for span in _iter_text_spans(page)
+        for span in _iter_text_spans(page, text_page)
         if span["text"]
     ]
 
 
-def _iter_text_spans(page: TextPage) -> Iterator[TextSpan]:
-    for block in page.get_text("dict").get("blocks", []):
+def _iter_text_spans(
+    page: TextPage,
+    text_page: pymupdf.TextPage | None,
+) -> Iterator[TextSpan]:
+    for block in page.get_text("dict", textpage=text_page).get("blocks", []):
         for line in block.get("lines", []):
             yield from line.get("spans", [])
 
@@ -53,13 +61,15 @@ def write_ocr_metadata(
     run_path: Path,
     artifact_paths: list[Path],
     metadata: list[PageMetadata],
-    success: str,
+    need_ocr: bool,
+    success: bool,
     status: str,
     error_list: list[str],
 ) -> Path:
     json_path = run_path / STEP_FILE_NAME
     output: StepMetadata = {
         "success": success,
+        "neededOcr": need_ocr,
         "status": status,
         "errorList": error_list,
         "artifacts": [path.as_posix() for path in [*artifact_paths, json_path]],

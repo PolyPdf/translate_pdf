@@ -11,7 +11,8 @@ def write_step_reports(
     run_path: Path,
     output_file: Path,
     page_metadata: list[PageMetadata],
-    success: str,
+    need_ocr: bool,
+    success: bool,
     status: str,
     error_list: list[str],
 ) -> None:
@@ -20,6 +21,7 @@ def write_step_reports(
         output_file.parent,
         artifact_paths,
         page_metadata,
+        need_ocr,
         success,
         status,
         error_list,

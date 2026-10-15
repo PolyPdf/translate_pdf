@@ -1,7 +1,7 @@
 [project]
 name = "translate-pdf"
 version = "0.1.0"
-description = "Add your description here"
+description = "Translate PDF is a simple tool designed to translate PDF documents into your preferred language. It combines OCR (Optical Character Recognition) and translation technologies to extract and translate text from both scanned and digital PDFs."
 readme = "README.md"
 authors = [
     { name = "Jhonatan Nunez", email = "jmoises.n23@gmail.com" }

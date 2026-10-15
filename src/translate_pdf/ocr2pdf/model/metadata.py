@@ -1,5 +1,7 @@
 from typing import Literal, Protocol, TypedDict
 
+import pymupdf
+
 
 class BoundingBox(TypedDict):
     x: float
@@ -21,7 +23,8 @@ class PageMetadata(TypedDict):
 
 
 class StepMetadata(TypedDict):
-    success: str
+    success: bool
+    neededOcr: bool
     status: str
     errorList: list[str]
     artifacts: list[str]
@@ -48,5 +51,10 @@ class TextPageData(TypedDict):
 
 
 class TextPage(Protocol):
-    def get_text(self, format: Literal["dict"]) -> TextPageData:
+    def get_text(
+        self,
+        format: Literal["dict"],
+        *,
+        textpage: pymupdf.TextPage | None = None,
+    ) -> TextPageData:
         ...
