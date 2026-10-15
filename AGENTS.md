@@ -4,18 +4,27 @@
 
 - Use Python 3.14 and the `src/` layout.
 - Keep `translate_pdf.main:main` as the application entry point.
-- Keep OCR-specific constants and model classes under `src/translate_pdf/ocr2pdf/model/`.
+- Keep feature specific constants and model classes under `src/translate_pdf/<feature>/model/`.
 - Keep code shared across features under `src/translate_pdf/shared/<feature>/`.
 - Organize each shared feature with its own `model/` and `utils/` directories.
 - Keep shared constants and model classes under
   `src/translate_pdf/shared/<feature>/model/`.
 - Keep each class in its own file unless the classes are tightly related. For example,
   `ProductType` may live alongside `Product`, but unrelated classes must have separate files.
-- Keep utilities under `src/translate_pdf/ocr2pdf/utils/`.
+- Keep each OCR configuration class in its own model file; 
+- Keep `constant.py` limited to module-level constant values.
+- Keep utilities by feature under `src/translate_pdf/<feature>/utils/`.
 - Keep shared utilities under `src/translate_pdf/shared/<feature>/utils/`.
 - Each utility feature must have its own module under `utils/`.
 - Never use `Any`. Use concrete types, `TypedDict`, `Protocol`, or another explicit type.
 - Preserve the existing behavior and user changes unless the task explicitly requires a change.
+
+## Logging
+
+- Use the standard library `logging` API through the OpenTelemetry logging configuration.
+- Put values that must be visible in the console directly in the message using lazy `%s`
+  placeholders; do not rely on `extra` for human-readable log details.
+- Never log extracted document text or other sensitive document contents.
 
 ## Required Checks
 

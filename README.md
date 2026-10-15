@@ -20,7 +20,6 @@ I won't write such a detailed flow here but this is what i want to do by now (No
 
 The things listed above in `Initial Idea` are the **MVP** everything else is just a feature.
 
-
 ## My Thoughts
 
 This is just a recopilation of the stuff i want to do before i make this repo public, if you are seeing this stop it, look for the latest version
