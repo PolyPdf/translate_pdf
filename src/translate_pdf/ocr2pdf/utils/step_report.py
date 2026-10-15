@@ -1,0 +1,35 @@
+from pathlib import Path
+
+from ...shared.write_run_metadata.model.run_metadata import StepRun
+from ...shared.write_run_metadata.utils.run_metadata import write_run_metadata
+from ..model.constant import OCR2PDF_FEATURE_NAME
+from ..model.metadata import PageMetadata
+from .metadata import write_ocr_metadata
+
+
+def write_step_reports(
+    run_path: Path,
+    output_file: Path,
+    page_metadata: list[PageMetadata],
+    success: str,
+    status: str,
+    error_list: list[str],
+) -> None:
+    artifact_paths = [output_file] if output_file.is_file() else []
+    step_path = write_ocr_metadata(
+        output_file.parent,
+        artifact_paths,
+        page_metadata,
+        success,
+        status,
+        error_list,
+    )
+    step_artifacts = [*artifact_paths, step_path]
+    step: StepRun = {
+        "step": OCR2PDF_FEATURE_NAME,
+        "success": success,
+        "status": status,
+        "errorList": error_list,
+        "artifacts": [path.as_posix() for path in step_artifacts],
+    }
+    write_run_metadata(run_path, [step])
