@@ -6,7 +6,12 @@ dist/
 wheels/
 *.egg-info
 
+# IDE/Text editors
+.vscode/
+.idea/
+
+
 # Virtual environments
 .venv
-assets/output
-assets/input
+**/assets/output
+**/assets/input

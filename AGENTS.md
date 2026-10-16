@@ -1,5 +1,9 @@
 # Project Instructions
 
+## General files
+
+- Never modify the README unless asked
+
 ## Python
 
 - Use Python 3.14 and the `src/` layout.
@@ -17,14 +21,20 @@
 - Keep shared utilities under `src/translate_pdf/shared/<feature>/utils/`.
 - Each utility feature must have its own module under `utils/`.
 - Never use `Any`. Use concrete types, `TypedDict`, `Protocol`, or another explicit type.
+- Never use "# type: ignore[import-not-found]"
 - Preserve the existing behavior and user changes unless the task explicitly requires a change.
 
 ## Logging
 
-- Use the standard library `logging` API through the OpenTelemetry logging configuration.
+- Use the standard library `logging` API through the shared logging configuration.
 - Put values that must be visible in the console directly in the message using lazy `%s`
   placeholders; do not rely on `extra` for human-readable log details.
 - Never log extracted document text or other sensitive document contents.
+
+## Tests
+
+- Tests should only be created when asked, never write a test for a new file or existing file unless we specified that we wanted to create a test
+- Test should focus on coverage at a minimum of 90% per file
 
 ## Required Checks
 

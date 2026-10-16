@@ -1,10 +1,24 @@
-class OCRConfig:
-    OCR_LANGUAGE = "jpn"  # Language used by the OCR engine.
-    OCR_DPI = 300  # Resolution used when rendering pages for OCR.
+from dataclasses import dataclass
 
-    # OCR is skipped when the extracted text reaches this length.
-    MINIMUM_EXTRACTED_TEXT_LENGTH = 1
+from .ocr_dpi import OCRDpi
+from .ocr_language import OCRLanguage
+
+
+@dataclass(frozen=True)
+class OCRConfig:
+    ocr_language: OCRLanguage = OCRLanguage.SPANISH
+    ocr_dpi: OCRDpi = OCRDpi.LOW
+
+    # A mostly raster page with less native text than this is a candidate for OCR.
+    # This does not apply to pages whose drawings indicate outlined visual text.
+    minimum_extracted_text_length: int = 3
     # OCR is forced when the page contains at least this many drawings.
-    MINIMUM_DRAWING_COUNT_FOR_OCR = 100
+    minimum_drawing_count_for_ocr: int = 100
     # OCR is forced when an image covers at least this page fraction.
-    MINIMUM_IMAGE_COVERAGE_FOR_OCR = 0.5
+    minimum_image_coverage_for_ocr: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.ocr_language, OCRLanguage):
+            raise TypeError("ocr_language must be an OCRLanguage member")
+        if not isinstance(self.ocr_dpi, OCRDpi):
+            raise TypeError("ocr_dpi must be an OCRDpi member")

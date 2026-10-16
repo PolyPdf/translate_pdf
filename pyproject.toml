@@ -8,8 +8,8 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "opentelemetry-sdk>=1.40.0",
     "pymupdf>=1.28.2",
+    "pymupdf4llm>=1.28.2",
 ]
 
 [project.scripts]

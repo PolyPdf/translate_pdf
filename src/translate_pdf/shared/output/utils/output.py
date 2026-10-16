@@ -5,7 +5,8 @@ from ..model.constant import ARTIFACTS_DIRECTORY, DEFAULT_OUTPUT_PATH
 
 
 def generate_output_path(output_path: Path | None = None) -> Path:
-    output_path = output_path or Path(DEFAULT_OUTPUT_PATH)
+    if output_path is None:
+        output_path = Path(DEFAULT_OUTPUT_PATH)
     output_path.mkdir(parents=True, exist_ok=True)
     return output_path
 

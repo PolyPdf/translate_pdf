@@ -20,8 +20,12 @@ class FileContext:
         input_file_path: Path | None = None,
         output_path: Path | None = None,
     ) -> FileContext:
-        resolved_input_path = input_file_path or (
-            Path(DEFAULT_INPUT_PATH) / f"{name}.pdf"
+        resolved_input_path = (
+            input_file_path
+            if input_file_path is not None
+            else Path(DEFAULT_INPUT_PATH) / f"{name}.pdf"
         )
-        resolved_output_path = output_path or Path(DEFAULT_OUTPUT_PATH)
+        resolved_output_path = (
+            output_path if output_path is not None else Path(DEFAULT_OUTPUT_PATH)
+        )
         return cls(name, resolved_input_path, resolved_output_path)
