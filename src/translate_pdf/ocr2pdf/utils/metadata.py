@@ -48,6 +48,7 @@ def write_ocr_metadata(
     run_path: Path,
     artifact_paths: list[Path],
     metadata: list[PageMetadata],
+    ocr_provider: str,
     need_ocr: bool,
     success: bool,
     status: str,
@@ -55,6 +56,7 @@ def write_ocr_metadata(
 ) -> Path:
     json_path = run_path / STEP_FILE_NAME
     output: StepMetadata = {
+        "ocr_provider": ocr_provider,
         "success": success,
         "neededOcr": need_ocr,
         "status": status,

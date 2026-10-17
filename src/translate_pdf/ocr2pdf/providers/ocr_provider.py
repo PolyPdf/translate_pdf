@@ -2,8 +2,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Generator
 from pathlib import Path
 
-from .ocr_config import OCRConfig
-from .ocr_result import OcrResult
+from ..model.ocr_config import OCRConfig
+from ..model.ocr_result import OcrResult
 
 
 class OcrProvider(ABC):

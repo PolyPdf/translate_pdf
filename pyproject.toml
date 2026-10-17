@@ -6,10 +6,13 @@ readme = "README.md"
 authors = [
     { name = "Jhonatan Nunez", email = "jmoises.n23@gmail.com" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "pymupdf>=1.28.2",
     "pymupdf4llm>=1.28.2",
+    "paddleocr==3.7.0",
+    "paddlepaddle==3.3.1",
+    "rapidocr>=3.9.1",
 ]
 
 [project.scripts]

@@ -6,8 +6,8 @@ from .ocr_language import OCRLanguage
 
 @dataclass(frozen=True)
 class OCRConfig:
-    ocr_language: OCRLanguage = OCRLanguage.SPANISH
-    ocr_dpi: OCRDpi = OCRDpi.LOW
+    ocr_language: OCRLanguage = OCRLanguage.JAPANESE
+    ocr_dpi: OCRDpi = OCRDpi.HIGH
 
     # A mostly raster page with less native text than this is a candidate for OCR.
     # This does not apply to pages whose drawings indicate outlined visual text.

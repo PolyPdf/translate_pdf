@@ -7,16 +7,16 @@ from typing import cast
 
 import pymupdf
 
-from ..utils.layout_metadata import parse_layout_result
-from ..utils.metadata import extract_text_metadata
-from ..utils.pdf_runtime import pdf_runtime
-from .layout_api import LayoutAPI, OCRFunction, TesseractAPI
-from .metadata import TextMetadata, TextSpan
-from .ocr_config import OCRConfig
-from .ocr_language import OCRLanguage
-from .ocr_provider import OcrProvider
-from .ocr_result import OcrResult
-from .py_mu_pdf_text import PyMuPDFTextPageData
+from ...model.metadata import TextMetadata, TextSpan
+from ...model.ocr_config import OCRConfig
+from ...model.ocr_language import OCRLanguage
+from ...model.ocr_result import OcrResult
+from ...model.py_mu_pdf_text import PyMuPDFTextPageData
+from ...utils.layout_metadata import parse_layout_result
+from ...utils.metadata import extract_text_metadata
+from ...utils.pdf_runtime import pdf_runtime
+from ..ocr_provider import OcrProvider
+from .layout_api import OCRAPI, LayoutAPI, OCRFunction
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,57 @@ class PyMuPDF4LLMProvider(OcrProvider):
     @property
     def name(self) -> str:
         return "pymupdf4llm"
+
+    @property
+    def _ocr_module_name(self) -> str:
+        return "pymupdf4llm.ocr.tesseract_api"
+
+    @property
+    def _requires_tesseract(self) -> bool:
+        return True
+
+    @staticmethod
+    def _get_ocr_reason(
+        page: pymupdf.Page,
+        text: str,
+        ocr_config: OCRConfig,
+    ) -> str | None:
+        text_length = len(text.strip())
+        drawing_count = len(page.get_drawings())
+        if drawing_count >= ocr_config.minimum_drawing_count_for_ocr:
+            return (
+                f"native_text_length={text_length}; drawing_count={drawing_count} >= "
+                f"minimum_drawing_count={ocr_config.minimum_drawing_count_for_ocr}"
+            )
+
+        images = page.get_images(full=True)
+        if not images:
+            return None
+        if text_length == 0:
+            return f"native_text_length=0; image_count={len(images)}"
+
+        if text_length >= ocr_config.minimum_extracted_text_length:
+            return None
+
+        page_area = page.rect.width * page.rect.height
+        max_image_coverage = float(
+            max(
+                (
+                    image_rect.width * image_rect.height / page_area
+                    for image in images
+                    for image_rect in page.get_image_rects(image[0])
+                ),
+                default=0.0,
+            )
+        )
+        if max_image_coverage >= ocr_config.minimum_image_coverage_for_ocr:
+            return (
+                f"native_text_length={text_length} < "
+                f"minimum_text_length={ocr_config.minimum_extracted_text_length}; "
+                f"max_image_coverage={max_image_coverage:.3f} >= "
+                f"minimum_image_coverage={ocr_config.minimum_image_coverage_for_ocr}"
+            )
+        return None
 
     def __init__(self) -> None:
         self._api: LayoutAPI | None = None
@@ -54,6 +105,15 @@ class PyMuPDF4LLMProvider(OcrProvider):
         ocr_attempted = False
         configured_dpi = ocr_config.ocr_dpi.value
         configured_language = ocr_config.ocr_language
+        ocr_reason = self._get_ocr_reason(page, native_text, ocr_config)
+        force_ocr = ocr_reason is not None
+
+        if ocr_reason is not None:
+            logger.info(
+                "OCR detection applied on page %s: %s",
+                page_number,
+                ocr_reason,
+            )
 
         def observed_ocr(
             page: pymupdf.Page,
@@ -80,6 +140,7 @@ class PyMuPDF4LLMProvider(OcrProvider):
                 configured_language,
                 configured_dpi,
                 observed_ocr,
+                force_ocr=force_ocr,
             )
             result = parse_layout_result(json.loads(raw), page_number, ocr_attempted)
             if not result.text.strip() and native_text.strip():
@@ -112,24 +173,27 @@ class PyMuPDF4LLMProvider(OcrProvider):
             self._api = cast(LayoutAPI, import_module("pymupdf4llm"))
         return self._api
 
-    @staticmethod
     def _run_configured_ocr(
+        self,
         page: pymupdf.Page,
         *,
         dpi: int,
         language: OCRLanguage,
         keep_ocr_text: bool,
     ) -> None:
-        tessdata = pymupdf.get_tessdata()
-        if not tessdata or not (
-            Path(tessdata) / f"{language.value}.traineddata"
-        ).is_file():
-            raise RuntimeError("Configured Tesseract language data is unavailable")
+        if self._requires_tesseract:
+            tessdata = pymupdf.get_tessdata()
+            if not tessdata or not (
+                Path(tessdata) / f"{language.value}.traineddata"
+            ).is_file():
+                raise RuntimeError(
+                    "Configured Tesseract language data is unavailable"
+                )
 
-        tesseract = cast(TesseractAPI, import_module("pymupdf4llm.ocr.tesseract_api"))
-        # PyMuPDF4LLM 1.28.2's JSON wrapper doesn't forward ocr_dpi.
-        # Pass our configured DPI directly to its official OCR adapter.
-        tesseract.exec_ocr(
+        ocr_api = cast(OCRAPI, import_module(self._ocr_module_name))
+        # PyMuPDF4LLM 1.28.2's JSON wrapper doesn't reliably forward ocr_dpi.
+        # Pass our configured values directly to its official OCR adapter.
+        ocr_api.exec_ocr(
             page,
             dpi=dpi,
             language=language.value,
@@ -143,6 +207,8 @@ class PyMuPDF4LLMProvider(OcrProvider):
         language: OCRLanguage,
         dpi: int,
         ocr_function: OCRFunction,
+        *,
+        force_ocr: bool,
     ) -> str:
         doc = page.parent
         if doc is None:
@@ -151,7 +217,7 @@ class PyMuPDF4LLMProvider(OcrProvider):
             doc,
             pages=[page.number],
             use_ocr=True,
-            force_ocr=False,
+            force_ocr=force_ocr,
             ocr_language=language.value,
             ocr_dpi=dpi,
             ocr_function=ocr_function,

@@ -5,13 +5,13 @@ from typing import cast
 
 import pymupdf
 
-from ..utils.metadata import extract_text_metadata
-from ..utils.pdf_runtime import pdf_runtime
-from .metadata import TextSpan
-from .ocr_config import OCRConfig
-from .ocr_provider import OcrProvider
-from .ocr_result import OcrResult
-from .py_mu_pdf_text import PyMuPDFTextPageData
+from ...model.metadata import TextSpan
+from ...model.ocr_config import OCRConfig
+from ...model.ocr_result import OcrResult
+from ...model.py_mu_pdf_text import PyMuPDFTextPageData
+from ...utils.metadata import extract_text_metadata
+from ...utils.pdf_runtime import pdf_runtime
+from ..ocr_provider import OcrProvider
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,49 @@ class PyMuPDFProvider(OcrProvider):
     @property
     def name(self) -> str:
         return "pymupdf"
+
+    @staticmethod
+    def _get_ocr_reason(
+        page: pymupdf.Page,
+        text: str,
+        ocr_config: OCRConfig,
+    ) -> str | None:
+        text_length = len(text.strip())
+        drawing_count = len(page.get_drawings())
+        if drawing_count >= ocr_config.minimum_drawing_count_for_ocr:
+            return (
+                f"native_text_length={text_length}; drawing_count={drawing_count} >= "
+                f"minimum_drawing_count={ocr_config.minimum_drawing_count_for_ocr}"
+            )
+
+        images = page.get_images(full=True)
+        if not images:
+            return None
+        if text_length == 0:
+            return f"native_text_length=0; image_count={len(images)}"
+
+        if text_length >= ocr_config.minimum_extracted_text_length:
+            return None
+
+        page_area = page.rect.width * page.rect.height
+        max_image_coverage = float(
+            max(
+                (
+                    image_rect.width * image_rect.height / page_area
+                    for image in images
+                    for image_rect in page.get_image_rects(image[0])
+                ),
+                default=0.0,
+            )
+        )
+        if max_image_coverage >= ocr_config.minimum_image_coverage_for_ocr:
+            return (
+                f"native_text_length={text_length} < "
+                f"minimum_text_length={ocr_config.minimum_extracted_text_length}; "
+                f"max_image_coverage={max_image_coverage:.3f} >= "
+                f"minimum_image_coverage={ocr_config.minimum_image_coverage_for_ocr}"
+            )
+        return None
 
     def extract_pages(
         self,
@@ -72,62 +115,17 @@ class PyMuPDFProvider(OcrProvider):
         ]
 
     @staticmethod
-    def _get_ocr_reason(
-        page: pymupdf.Page,
-        text: str,
-        ocr_config: OCRConfig,
-    ) -> str | None:
-        text_length = len(text.strip())
-
-        drawing_count = len(page.get_drawings())
-        if drawing_count >= ocr_config.minimum_drawing_count_for_ocr:
-            return (
-                f"native_text_length={text_length}; drawing_count={drawing_count} >= "
-                f"minimum_drawing_count={ocr_config.minimum_drawing_count_for_ocr}"
-            )
-
-        images = page.get_images(full=True)
-        if not images:
-            return None
-        if text_length == 0:
-            return f"native_text_length=0; image_count={len(images)}"
-
-        if text_length >= ocr_config.minimum_extracted_text_length:
-            return None
-
-        page_area = page.rect.width * page.rect.height
-        max_image_coverage = float(
-            max(
-                (
-                    image_rect.width * image_rect.height / page_area
-                    for image in images
-                    for image_rect in page.get_image_rects(image[0])
-                ),
-                default=0.0,
-            )
-        )
-        if max_image_coverage >= ocr_config.minimum_image_coverage_for_ocr:
-            return (
-                f"native_text_length={text_length} < "
-                f"minimum_text_length={ocr_config.minimum_extracted_text_length}; "
-                f"max_image_coverage={max_image_coverage:.3f} >= "
-                f"minimum_image_coverage={ocr_config.minimum_image_coverage_for_ocr}"
-            )
-        return None
-
-    @staticmethod
     def _is_ocr_text_improvement(native_text: str, ocr_text: str) -> bool:
         return len(ocr_text.strip()) > len(native_text.strip())
 
-    @classmethod
     def _extract_page_text(
-        cls,
+        self,
         page: pymupdf.Page,
         native_text: str,
         page_number: int,
         ocr_config: OCRConfig,
     ) -> tuple[str, pymupdf.TextPage | None, bool]:
-        ocr_reason = cls._get_ocr_reason(page, native_text, ocr_config)
+        ocr_reason = self._get_ocr_reason(page, native_text, ocr_config)
         if ocr_reason is None:
             return native_text, None, False
 
@@ -158,7 +156,7 @@ class PyMuPDFProvider(OcrProvider):
             "The page %s was not identified properly, attempting OCR improvement",
             page_number,
         )
-        if cls._is_ocr_text_improvement(native_text, ocr_text):
+        if self._is_ocr_text_improvement(native_text, ocr_text):
             logger.info(
                 "OCR text selected on page %s: reason=%s "
                 "native_text_length=%s ocr_text_length=%s",

@@ -5,8 +5,8 @@ from typing import BinaryIO
 
 from ..model.metadata import PageMetadata
 from ..model.ocr_config import OCRConfig
-from ..model.ocr_provider import OcrProvider
 from ..model.ocr_result import OcrResult
+from ..providers.ocr_provider import OcrProvider
 from .step_report import write_step_reports
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ def process_pdf_text_extraction(
             run_path,
             output_file,
             page_metadata,
+            ocr_provider.name,
             need_ocr=ocr_attempted,
             success=False,
             status="ERROR",
@@ -85,6 +86,7 @@ def process_pdf_text_extraction(
             run_path,
             output_file,
             page_metadata,
+            ocr_provider.name,
             need_ocr=ocr_attempted,
             success=True,
             status="OK",

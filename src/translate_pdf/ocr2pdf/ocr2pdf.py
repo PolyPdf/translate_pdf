@@ -2,7 +2,7 @@ from ..shared.file_context.model.file_context import FileContext
 from ..shared.output.utils.output import generate_run_path, get_output_file_name
 from .model.constant import OCR2PDF_FEATURE_NAME
 from .model.ocr_config import OCRConfig
-from .model.ocr_provider import OcrProvider
+from .providers.ocr_provider import OcrProvider
 from .utils.pdf_text_extraction import process_pdf_text_extraction
 
 

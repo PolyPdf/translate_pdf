@@ -33,7 +33,7 @@ class LayoutAPI(Protocol):
     ) -> str: ...
 
 
-class TesseractAPI(Protocol):
+class OCRAPI(Protocol):
     def exec_ocr(
         self,
         page: pymupdf.Page,
