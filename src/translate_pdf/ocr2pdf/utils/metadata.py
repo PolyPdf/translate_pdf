@@ -1,40 +1,27 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable
 from pathlib import Path
-
-import pymupdf
 
 from ..model.constant import STEP_FILE_NAME
 from ..model.metadata import (
     PageMetadata,
     StepMetadata,
     TextMetadata,
-    TextPage,
     TextSpan,
 )
 
 
 def extract_text_metadata(
-    page: TextPage,
-    text_page: pymupdf.TextPage | None = None,
+    spans: Iterable[TextSpan],
 ) -> list[TextMetadata]:
     return [
-        _build_text_metadata(span)
-        for span in _iter_text_spans(page, text_page)
+        build_text_metadata(span)
+        for span in spans
         if span["text"]
     ]
 
 
-def _iter_text_spans(
-    page: TextPage,
-    text_page: pymupdf.TextPage | None,
-) -> Iterator[TextSpan]:
-    for block in page.get_text("dict", textpage=text_page).get("blocks", []):
-        for line in block.get("lines", []):
-            yield from line.get("spans", [])
-
-
-def _build_text_metadata(span: TextSpan) -> TextMetadata:
+def build_text_metadata(span: TextSpan) -> TextMetadata:
     x0, y0, x1, y1 = span["bbox"]
     font_size = float(span["size"])
 
@@ -61,6 +48,7 @@ def write_ocr_metadata(
     run_path: Path,
     artifact_paths: list[Path],
     metadata: list[PageMetadata],
+    ocr_provider: str,
     need_ocr: bool,
     success: bool,
     status: str,
@@ -68,6 +56,7 @@ def write_ocr_metadata(
 ) -> Path:
     json_path = run_path / STEP_FILE_NAME
     output: StepMetadata = {
+        "ocr_provider": ocr_provider,
         "success": success,
         "neededOcr": need_ocr,
         "status": status,

@@ -28,11 +28,13 @@ This is just a recopilation of the stuff i want to do before i make this repo pu
 
 Wow a 2026 developer thinking about performance? no way he didn't "Hey Claude make the app blazing fast make no mistakes" and moved on. Maybe that's what you thinking, but reality differs from this by now this are my priorities for performance:
 * It seem's that for larger PDF's it takes a very long time to proccess but using very little resources i will have to take a look at Threads and see if we can squeez all we can to process everything faster.
+* I would love to see how much CPU/GPU we used on each run
 
 ### Possible outcomes
 
 * I scanned a big pdf let's say 500-1000 pages long and maybe it fails in page 984, so now i have to redo the run all over again depending on the machine this could have taken 5s or 5 minutes, let's try to focus on solving this problem in the future.
 * LLM could fail to evaluate slangs or common prhases said in other language and ruin the translation, let's look further in to it
+* The font size seems to differ from it's neighbors while making a quick check you can tell that the fontSize has been the same the whole paragraph
 
 ### Stuff that might be needed
 

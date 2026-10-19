@@ -1,6 +1,4 @@
-from typing import Literal, Protocol, TypedDict
-
-import pymupdf
+from typing import TypedDict
 
 
 class BoundingBox(TypedDict):
@@ -23,6 +21,7 @@ class PageMetadata(TypedDict):
 
 
 class StepMetadata(TypedDict):
+    ocr_provider: str
     success: bool
     neededOcr: bool
     status: str
@@ -36,25 +35,3 @@ class TextSpan(TypedDict):
     font: str
     size: float
     bbox: tuple[float, float, float, float]
-
-
-class TextLine(TypedDict):
-    spans: list[TextSpan]
-
-
-class TextBlock(TypedDict, total=False):
-    lines: list[TextLine]
-
-
-class TextPageData(TypedDict):
-    blocks: list[TextBlock]
-
-
-class TextPage(Protocol):
-    def get_text(
-        self,
-        format: Literal["dict"],
-        *,
-        textpage: pymupdf.TextPage | None = None,
-    ) -> TextPageData:
-        ...
