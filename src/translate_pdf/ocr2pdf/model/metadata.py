@@ -22,6 +22,7 @@ class PageMetadata(TypedDict):
 
 class StepMetadata(TypedDict):
     ocr_provider: str
+    durationSeconds: float
     success: bool
     neededOcr: bool
     status: str

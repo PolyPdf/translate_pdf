@@ -1,6 +1,7 @@
 import logging
 from contextlib import closing
 from pathlib import Path
+from time import perf_counter
 from typing import BinaryIO
 
 from ..model.metadata import PageMetadata
@@ -32,6 +33,7 @@ def process_pdf_text_extraction(
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
 ) -> None:
+    started_at = perf_counter()
     page_metadata: list[PageMetadata] = []
     ocr_attempted = False
     logger.info(
@@ -58,6 +60,7 @@ def process_pdf_text_extraction(
                 ocr_attempted = ocr_attempted or result.ocr_attempted
                 page_metadata.append(_write_page_data(result, out))
     except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+        duration_seconds = perf_counter() - started_at
         logger.error(
             "PDF text extraction failed input: %s output: %s error_type: %s",
             input_path.as_posix(),
@@ -69,6 +72,7 @@ def process_pdf_text_extraction(
             output_file,
             page_metadata,
             ocr_provider.name,
+            duration_seconds,
             need_ocr=ocr_attempted,
             success=False,
             status="ERROR",
@@ -76,6 +80,7 @@ def process_pdf_text_extraction(
         )
         raise
     else:
+        duration_seconds = perf_counter() - started_at
         logger.info(
             "PDF text extraction completed pages: %s ocr_attempted: %s output: %s",
             len(page_metadata),
@@ -87,6 +92,7 @@ def process_pdf_text_extraction(
             output_file,
             page_metadata,
             ocr_provider.name,
+            duration_seconds,
             need_ocr=ocr_attempted,
             success=True,
             status="OK",

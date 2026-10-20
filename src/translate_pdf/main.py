@@ -12,8 +12,9 @@ def main() -> None:
         # "READABLE_MEDICINE"
         # "READABLE_SOCRATES"
         # "BOOK_INDEX"
-        # "MULTIPLE_PAGE"
-        "MULTIPLE_PAGE_SCANNED"
+        "MULTIPLE_PAGE"
+        # "MULTIPLE_PAGE_SCANNED"
+        # "FULL_BOOK"
     )
     provider = OcrProviderFactory.create(OcrProviderType.RAPIDOCR)
     run_ocr2pdf_step(file_context, OCRConfig(), provider)
