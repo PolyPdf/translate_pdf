@@ -1,9 +1,10 @@
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 from ..model.ocr_config import OCRConfig
 from ..model.ocr_result import OcrResult
+from .page_range_ocr_worker import PageRangeOcrWorker
 
 
 class OcrProvider(ABC):
@@ -21,3 +22,11 @@ class OcrProvider(ABC):
         ocr_config: OCRConfig,
     ) -> Generator[OcrResult]:
         raise NotImplementedError("OCR providers must implement extract_pages")
+
+    def get_page_count(self, input_path: Path) -> int | None:
+        return None
+
+    def parallel_worker_factory(
+        self,
+    ) -> Callable[[], PageRangeOcrWorker] | None:
+        return None

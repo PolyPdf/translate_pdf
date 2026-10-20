@@ -7,6 +7,7 @@
 ## Python
 
 - Use Python 3.14 and the `src/` layout.
+- Do not add argparse arguments this will be used as a library instead
 - Keep `translate_pdf.main:main` as the application entry point.
 - Keep feature specific constants and model classes under `src/translate_pdf/<feature>/model/`.
 - Keep code shared across features under `src/translate_pdf/shared/<feature>/`.
@@ -15,7 +16,7 @@
   `src/translate_pdf/shared/<feature>/model/`.
 - Keep each class in its own file unless the classes are tightly related. For example,
   `ProductType` may live alongside `Product`, but unrelated classes must have separate files.
-- Keep each OCR configuration class in its own model file; 
+- Keep each OCR configuration class in its own model file;
 - Keep `constant.py` limited to module-level constant values.
 - Keep utilities by feature under `src/translate_pdf/<feature>/utils/`.
 - Keep shared utilities under `src/translate_pdf/shared/<feature>/utils/`.
@@ -33,7 +34,8 @@
 
 ## Tests
 
-- Tests should only be created when asked, never write a test for a new file or existing file unless we specified that we wanted to create a test
+- Tests should only be created when asked, never write a test for a new file or existing file unless we specified that
+  we wanted to create a test
 - Test should focus on coverage at a minimum of 90% per file
 
 ## Required Checks
