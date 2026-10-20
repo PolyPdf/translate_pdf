@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from .constant import DEFAULT_OCR_WORKERS
 from .ocr_dpi import OCRDpi
 from .ocr_language import OCRLanguage
 
@@ -7,7 +8,8 @@ from .ocr_language import OCRLanguage
 @dataclass(frozen=True)
 class OCRConfig:
     ocr_language: OCRLanguage = OCRLanguage.JAPANESE
-    ocr_dpi: OCRDpi = OCRDpi.HIGH
+    ocr_dpi: OCRDpi = OCRDpi.MEDIUM
+    max_workers: int = DEFAULT_OCR_WORKERS
 
     # A mostly raster page with less native text than this is a candidate for OCR.
     # This does not apply to pages whose drawings indicate outlined visual text.
@@ -22,3 +24,7 @@ class OCRConfig:
             raise TypeError("ocr_language must be an OCRLanguage member")
         if not isinstance(self.ocr_dpi, OCRDpi):
             raise TypeError("ocr_dpi must be an OCRDpi member")
+        if isinstance(self.max_workers, bool) or not isinstance(self.max_workers, int):
+            raise TypeError("max_workers must be an integer")
+        if self.max_workers < 1:
+            raise ValueError("max_workers must be at least 1")

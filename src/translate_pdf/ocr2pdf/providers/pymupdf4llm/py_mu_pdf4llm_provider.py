@@ -15,13 +15,13 @@ from ...model.py_mu_pdf_text import PyMuPDFTextPageData
 from ...utils.layout_metadata import parse_layout_result
 from ...utils.metadata import extract_text_metadata
 from ...utils.pdf_runtime import pdf_runtime
-from ..ocr_provider import OcrProvider
+from ..pymupdf.py_mu_pdf_page_provider import PyMuPDFPageProvider
 from .layout_api import OCRAPI, LayoutAPI, OCRFunction
 
 logger = logging.getLogger(__name__)
 
 
-class PyMuPDF4LLMProvider(OcrProvider):
+class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
     @property
     def name(self) -> str:
         return "pymupdf4llm"
@@ -78,6 +78,7 @@ class PyMuPDF4LLMProvider(OcrProvider):
         return None
 
     def __init__(self) -> None:
+        super().__init__()
         self._api: LayoutAPI | None = None
 
     def extract_pages(

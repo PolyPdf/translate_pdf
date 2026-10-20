@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Jhonatan Nunez", email = "jmoises.n23@gmail.com" }
 ]
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "pymupdf>=2.0",
     "pymupdf4llm==2.0",

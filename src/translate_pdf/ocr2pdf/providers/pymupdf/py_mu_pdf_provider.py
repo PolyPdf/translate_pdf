@@ -11,12 +11,12 @@ from ...model.ocr_result import OcrResult
 from ...model.py_mu_pdf_text import PyMuPDFTextPageData
 from ...utils.metadata import extract_text_metadata
 from ...utils.pdf_runtime import pdf_runtime
-from ..ocr_provider import OcrProvider
+from .py_mu_pdf_page_provider import PyMuPDFPageProvider
 
 logger = logging.getLogger(__name__)
 
 
-class PyMuPDFProvider(OcrProvider):
+class PyMuPDFProvider(PyMuPDFPageProvider):
     @property
     def name(self) -> str:
         return "pymupdf"

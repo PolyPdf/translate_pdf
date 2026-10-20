@@ -11,8 +11,8 @@ def main() -> None:
     file_context = FileContext.from_name(
         # "READABLE_MEDICINE"
         # "READABLE_SOCRATES"
-        # "BOOK_INDEX"
-        "MULTIPLE_PAGE"
+        "BOOK_INDEX"
+        # "MULTIPLE_PAGE"
         # "MULTIPLE_PAGE_SCANNED"
         # "FULL_BOOK"
     )
