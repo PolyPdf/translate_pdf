@@ -1,0 +1,46 @@
+import json
+from typing import cast
+
+
+def build_translation_response_format(span_ids: set[int]) -> dict[str, object]:
+    keys = [str(span_id) for span_id in sorted(span_ids)]
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "page_translations",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "translations": {
+                        "type": "object",
+                        "properties": {key: {"type": "string"} for key in keys},
+                        "required": keys,
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["translations"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def parse_translations(content: str, expected_ids: set[int]) -> dict[int, str]:
+    payload: object = json.loads(content)
+    if not isinstance(payload, dict):
+        raise TypeError("Translation response must be a JSON object")
+    entries = cast(dict[str, object], payload).get("translations")
+    if not isinstance(entries, dict):
+        raise TypeError("Translation response must contain a translations object")
+    values = cast(dict[str, object], entries)
+    if values.keys() != {str(span_id) for span_id in expected_ids}:
+        raise ValueError("Translation response IDs do not match the page's spans")
+
+    translations: dict[int, str] = {}
+    for span_id in expected_ids:
+        translation = values[str(span_id)]
+        if not isinstance(translation, str):
+            raise TypeError("Each translation must be a string")
+        translations[span_id] = translation
+    return translations

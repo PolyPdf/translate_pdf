@@ -6,7 +6,7 @@ from time import perf_counter
 from typing import BinaryIO
 
 from ..model.constant import PAGE_BATCH_SIZE
-from ..model.metadata import PageMetadata
+from ..model.metadata import Ocr2PdfMetadata, PageMetadata
 from ..model.ocr_config import OCRConfig
 from ..model.ocr_result import OcrResult
 from ..model.page_batch_result import TimedPageResult
@@ -24,11 +24,7 @@ def _write_page_data(
 ) -> PageMetadata:
     output.write(result.text.encode(encoding="utf8"))
     output.write(bytes((12,)))
-    page_data: PageMetadata = {
-        "page": result.page_number,
-        "text": result.metadata,
-    }
-    return page_data
+    return PageMetadata(page=result.page_number, text=result.metadata)
 
 
 def _extract_serial_pages(
@@ -66,7 +62,7 @@ def process_pdf_text_extraction(
     output_file: Path,
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
-) -> None:
+) -> Ocr2PdfMetadata:
     started_at = perf_counter()
     page_metadata: list[PageMetadata] = []
     ocr_attempted = False
@@ -151,7 +147,7 @@ def process_pdf_text_extraction(
             ocr_attempted,
             output_file.as_posix(),
         )
-        write_step_reports(
+        return write_step_reports(
             run_path,
             output_file,
             page_metadata,

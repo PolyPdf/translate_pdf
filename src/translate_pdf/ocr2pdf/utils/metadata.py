@@ -4,8 +4,9 @@ from pathlib import Path
 
 from ..model.constant import STEP_FILE_NAME
 from ..model.metadata import (
+    BoundingBox,
+    Ocr2PdfMetadata,
     PageMetadata,
-    StepMetadata,
     TextMetadata,
     TextSpan,
 )
@@ -14,28 +15,24 @@ from ..model.metadata import (
 def extract_text_metadata(
     spans: Iterable[TextSpan],
 ) -> list[TextMetadata]:
-    return [
-        build_text_metadata(span)
-        for span in spans
-        if span["text"]
-    ]
+    return [build_text_metadata(span) for span in spans if span["text"]]
 
 
 def build_text_metadata(span: TextSpan) -> TextMetadata:
     x0, y0, x1, y1 = span["bbox"]
     font_size = float(span["size"])
 
-    return {
-        "text": span["text"],
-        "fontFamily": _normalize_font_family(span.get("font")),
-        "fontSize": f"{font_size:g}px",
-        "boundingBox": {
-            "x": float(x0),
-            "y": float(y0),
-            "width": float(x1 - x0),
-            "height": float(y1 - y0),
-        },
-    }
+    return TextMetadata(
+        text=span["text"],
+        font_family=_normalize_font_family(span.get("font")),
+        font_size=f"{font_size:g}px",
+        bounding_box=BoundingBox(
+            x=float(x0),
+            y=float(y0),
+            width=float(x1 - x0),
+            height=float(y1 - y0),
+        ),
+    )
 
 
 def _normalize_font_family(font_family: str | None) -> str | None:
@@ -54,20 +51,53 @@ def write_ocr_metadata(
     success: bool,
     status: str,
     error_list: list[str],
-) -> Path:
+) -> tuple[Path, Ocr2PdfMetadata]:
     json_path = run_path / STEP_FILE_NAME
-    output: StepMetadata = {
-        "ocr_provider": ocr_provider,
-        "durationSeconds": duration_seconds,
-        "success": success,
-        "neededOcr": need_ocr,
-        "status": status,
-        "errorList": error_list,
-        "artifacts": [path.as_posix() for path in [*artifact_paths, json_path]],
-        "data": metadata,
-    }
+    output = Ocr2PdfMetadata(
+        ocr_provider=ocr_provider,
+        duration_seconds=duration_seconds,
+        success=success,
+        needed_ocr=need_ocr,
+        status=status,
+        error_list=error_list,
+        artifacts=[path.as_posix() for path in [*artifact_paths, json_path]],
+        data=metadata,
+    )
     json_path.write_text(
-        json.dumps(output, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(serialize_ocr_metadata(output), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    return json_path
+    return json_path, output
+
+
+def serialize_text_metadata(text: TextMetadata) -> dict[str, object]:
+    return {
+        "text": text.text,
+        "fontFamily": text.font_family,
+        "fontSize": text.font_size,
+        "boundingBox": {
+            "x": text.bounding_box.x,
+            "y": text.bounding_box.y,
+            "width": text.bounding_box.width,
+            "height": text.bounding_box.height,
+        },
+    }
+
+
+def serialize_ocr_metadata(metadata: Ocr2PdfMetadata) -> dict[str, object]:
+    return {
+        "ocr_provider": metadata.ocr_provider,
+        "durationSeconds": metadata.duration_seconds,
+        "success": metadata.success,
+        "neededOcr": metadata.needed_ocr,
+        "status": metadata.status,
+        "errorList": metadata.error_list,
+        "artifacts": metadata.artifacts,
+        "data": [
+            {
+                "page": page.page,
+                "text": [serialize_text_metadata(text) for text in page.text],
+            }
+            for page in metadata.data
+        ],
+    }
