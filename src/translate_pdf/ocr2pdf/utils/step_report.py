@@ -9,6 +9,7 @@ from .metadata import write_ocr_metadata
 
 def write_step_reports(
     run_path: Path,
+    input_file: Path,
     output_file: Path,
     page_metadata: list[PageMetadata],
     ocr_provider: str,
@@ -18,7 +19,9 @@ def write_step_reports(
     status: str,
     error_list: list[str],
 ) -> Ocr2PdfMetadata:
-    artifact_paths = [output_file] if output_file.is_file() else []
+    artifact_paths = [input_file]
+    if output_file.is_file():
+        artifact_paths.append(output_file)
     step_path, step_metadata = write_ocr_metadata(
         output_file.parent,
         artifact_paths,

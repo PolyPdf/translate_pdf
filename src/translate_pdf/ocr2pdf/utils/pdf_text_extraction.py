@@ -129,6 +129,7 @@ def process_pdf_text_extraction(
         )
         write_step_reports(
             run_path,
+            input_path,
             output_file,
             page_metadata,
             ocr_provider.name,
@@ -149,6 +150,7 @@ def process_pdf_text_extraction(
         )
         return write_step_reports(
             run_path,
+            input_path,
             output_file,
             page_metadata,
             ocr_provider.name,
