@@ -10,7 +10,6 @@ from ..model.constant import (
     ARTIFACTS_DIRECTORY,
     DEFAULT_OUTPUT_PATH,
     DOCUMENTS_DIRECTORY,
-    INPUT_DIRECTORY,
 )
 
 logger = logging.getLogger(__name__)
@@ -30,25 +29,19 @@ def generate_run_path(output_path: Path | None = None) -> Path:
     return run_path
 
 
-def copy_input_file(input_file: Path, run_path: Path) -> Path:
-    if not input_file.is_file():
-        raise FileNotFoundError(f"Input file does not exist: {input_file}")
-
-    stored_input_file = run_path / INPUT_DIRECTORY / input_file.name
-    stored_input_file.parent.mkdir(parents=True, exist_ok=True)
-    copy2(input_file, stored_input_file)
-    logger.info(
-        "Input document stored source: %s output: %s",
-        input_file.as_posix(),
-        stored_input_file.as_posix(),
-    )
-    return stored_input_file
+def get_document_file_path(
+    input_file: Path,
+    output_path: Path,
+    file_sha256: bytes,
+) -> Path:
+    documents_path = generate_output_path(output_path).parent / DOCUMENTS_DIRECTORY
+    return documents_path / f"{file_sha256.hex()}{input_file.suffix.lower()}"
 
 
 def store_document_file(input_file: Path, output_path: Path, file_sha256: bytes) -> Path:
-    documents_path = generate_output_path(output_path) / DOCUMENTS_DIRECTORY
+    stored_file = get_document_file_path(input_file, output_path, file_sha256)
+    documents_path = stored_file.parent
     documents_path.mkdir(parents=True, exist_ok=True)
-    stored_file = documents_path / f"{file_sha256.hex()}{input_file.suffix.lower()}"
     if stored_file.is_file() and _sha256_file(stored_file) == file_sha256:
         return stored_file
 

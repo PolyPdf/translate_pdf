@@ -9,8 +9,8 @@ from ..shared.database.utils.document_repository import (
 )
 from ..shared.file_context.model.file_context import FileContext
 from ..shared.output.utils.output import (
-    copy_input_file,
     generate_run_path,
+    get_document_file_path,
     get_output_file_name,
     store_document_file,
 )
@@ -27,29 +27,48 @@ def run_ocr2pdf_step(
     ocr_provider: OcrProvider,
 ) -> Ocr2PdfMetadata:
     run_path = generate_run_path(file_context.output_path)
-    input_file = copy_input_file(file_context.input_file_path, run_path)
+    input_file = file_context.input_file_path
+    if not input_file.is_file():
+        raise FileNotFoundError(f"Input file does not exist: {input_file}")
     file_sha256 = sha256_file(input_file)
     document = get_document_by_sha256(file_sha256)
-    cached_file = Path(document.file_path) if document is not None else None
-    if (
-        cached_file is None
-        or not cached_file.is_file()
-        or sha256_file(cached_file) != file_sha256
-    ):
+    document_file = Path(document.file_path) if document is not None else None
+    document_file_is_valid = (
+        document_file is not None
+        and document_file.is_file()
+        and sha256_file(document_file) == file_sha256
+    )
+    cached_file = get_document_file_path(
+        input_file,
+        file_context.output_path,
+        file_sha256,
+    )
+    if document is not None and document_file_is_valid and document_file is not None:
+        if document_file.resolve() == cached_file.resolve():
+            cached_file = document_file
+        else:
+            cached_file = store_document_file(
+                document_file,
+                file_context.output_path,
+                file_sha256,
+            )
+        total_pages = document.total_pages
+    else:
         cached_file = store_document_file(
             input_file,
             file_context.output_path,
             file_sha256,
         )
-        total_pages = ocr_provider.get_page_count(cached_file)
-        if total_pages is None or total_pages < 1:
-            total_pages = get_pdf_page_count(cached_file)
-        document = get_or_create_document(
-            cached_file,
-            input_file.name,
-            file_sha256,
-            total_pages,
-        )
+        page_count = ocr_provider.get_page_count(cached_file)
+        if page_count is None or page_count < 1:
+            page_count = get_pdf_page_count(cached_file)
+        total_pages = page_count
+    document = get_or_create_document(
+        cached_file,
+        input_file.name,
+        file_sha256,
+        total_pages,
+    )
     if document is None:
         raise RuntimeError("Document cache registration failed")
     extraction_config_sha256 = hash_ocr_configuration(
@@ -69,5 +88,5 @@ def run_ocr2pdf_step(
         ocr_provider,
         document_id=document.id,
         extraction_config_sha256=extraction_config_sha256,
-        input_artifact_path=input_file,
+        input_artifact_path=cached_file,
     )
