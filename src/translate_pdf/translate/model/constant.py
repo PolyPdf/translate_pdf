@@ -8,7 +8,7 @@ TRANSLATION_OUTPUT_EXPANSION = 2
 TRANSLATION_FEATURE_NAME = "translation"
 TRANSLATION_FILE_NAME = "translation.json"
 
-TRANSLATION_PROMPT = """You are an expert document translator specializing in
+TRANSLATION_PROMPT = """You are a document translator specializing in
 accurate, natural translations from {source_language} to {target_language}.
 
 TASK:

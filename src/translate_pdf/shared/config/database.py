@@ -1,0 +1,74 @@
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+import psycopg2
+from dotenv import load_dotenv
+from psycopg2.extensions import connection as PgConnection
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    host: str
+    port: int
+    database: str
+    user: str
+    password: str
+
+    @classmethod
+    def from_env(cls) -> DatabaseConfig:
+        load_dotenv()
+        return cls(
+            host=os.getenv("DB_HOST", "localhost"),
+            port=_read_port(),
+            database=_required_env("POSTGRES_DB"),
+            user=_required_env("APP_USER"),
+            password=_required_env("APP_PASSWORD"),
+        )
+
+    def connect(self) -> PgConnection:
+        return psycopg2.connect(
+            host=self.host,
+            port=self.port,
+            dbname=self.database,
+            user=self.user,
+            password=self.password,
+        )
+
+
+def get_connection() -> PgConnection:
+    return DatabaseConfig.from_env().connect()
+
+
+@contextmanager
+def open_connection() -> Iterator[PgConnection]:
+    """Open a connection and commit on success, roll back on error."""
+    connection = get_connection()
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
+def _required_env(name: str) -> str:
+    value = os.getenv(name)
+    if value is None or value == "":
+        raise RuntimeError(f"{name} is required")
+    return value
+
+
+def _read_port() -> int:
+    value = os.getenv("DB_PORT")
+    if value is None or value == "":
+        return 5432
+
+    try:
+        port = int(value)
+    except ValueError as error:
+        raise RuntimeError("DB_PORT must be an integer") from error
+
+    if not 1 <= port <= 65535:
+        raise RuntimeError("DB_PORT must be between 1 and 65535")
+    return port
