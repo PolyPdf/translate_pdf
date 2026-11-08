@@ -64,12 +64,14 @@ def get_completed_translation(key: TranslationKey) -> Translation | None:
             SELECT id, page_id, language_id, source_language, source_sha256,
                    llm_model, prompt_version, translated_content,
                    span_translations, confidence, status, attempts,
-                   error_message, started_at, completed_at, created_at, updated_at
+                   error_message, started_at, completed_at, created_at, updated_at,
+                   provider_sha256
             FROM translations
             WHERE page_id = %s
               AND language_id = %s
               AND source_language = %s
               AND source_sha256 = %s
+              AND provider_sha256 = %s
               AND llm_model = %s
               AND prompt_version = %s
               AND status = 'COMPLETED'
@@ -90,6 +92,7 @@ def get_completed_translation(key: TranslationKey) -> Translation | None:
             language_id=int(row[2]),
             source_language=str(row[3]),
             source_sha256=bytes(row[4]),
+            provider_sha256=bytes(row[17]),
             llm_model=str(row[5]),
             prompt_version=str(row[6]),
             translated_content=str(row[7]),
@@ -114,18 +117,20 @@ def begin_translation(key: TranslationKey) -> None:
                 language_id,
                 source_language,
                 source_sha256,
+                provider_sha256,
                 llm_model,
                 prompt_version,
                 status,
                 attempts,
                 started_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, 'PROCESSING', 1, CURRENT_TIMESTAMP)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'PROCESSING', 1, CURRENT_TIMESTAMP)
             ON CONFLICT (
                 page_id,
                 language_id,
                 source_language,
                 source_sha256,
+                provider_sha256,
                 llm_model,
                 prompt_version
             ) DO UPDATE SET
@@ -169,6 +174,7 @@ def save_translation(key: TranslationKey, page: TranslatedPageMetadata) -> None:
               AND language_id = %s
               AND source_language = %s
               AND source_sha256 = %s
+              AND provider_sha256 = %s
               AND llm_model = %s
               AND prompt_version = %s
             """,
@@ -190,6 +196,7 @@ def fail_translation(key: TranslationKey, error_type: str) -> None:
               AND language_id = %s
               AND source_language = %s
               AND source_sha256 = %s
+              AND provider_sha256 = %s
               AND llm_model = %s
               AND prompt_version = %s
             """,
@@ -197,12 +204,15 @@ def fail_translation(key: TranslationKey, error_type: str) -> None:
         )
 
 
-def _key_values(key: TranslationKey) -> tuple[int, int, str, bytes, str, str]:
+def _key_values(
+    key: TranslationKey,
+) -> tuple[int, int, str, bytes, bytes, str, str]:
     return (
         key.page_id,
         key.language_id,
         key.source_language,
         key.source_sha256,
+        key.provider_sha256,
         key.llm_model,
         key.prompt_version,
     )

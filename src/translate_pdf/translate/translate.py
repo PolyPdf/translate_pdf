@@ -1,11 +1,8 @@
-import json
 import logging
 from collections.abc import Sequence
 from time import perf_counter
-from typing import cast
 
 import psycopg2
-from litellm import ModelResponse, completion
 
 from ..ocr2pdf.model.metadata import Ocr2PdfMetadata, PageMetadata
 from ..shared.database.model.translation_key import TranslationKey
@@ -37,6 +34,11 @@ from .model.metadata import (
     TranslationMetadata,
 )
 from .model.text_batch import TranslationBatch
+from .model.translation_provider_config import TranslationProviderConfig
+from .model.translation_provider_type import TranslationProviderType
+from .model.translation_response_error import TranslationResponseError
+from .providers.translation_provider import TranslationProvider
+from .providers.translation_provider_factory import TranslationProviderFactory
 from .utils.batching import (
     batch_page_spans,
     estimate_translation_batch,
@@ -44,7 +46,6 @@ from .utils.batching import (
 )
 from .utils.echo import find_unchanged_text_ids
 from .utils.metadata import get_translation_path, write_translation_metadata
-from .utils.response import build_translation_response_format, parse_translations
 from .utils.retry import is_context_window_error
 from .utils.step_report import write_translation_step_report
 
@@ -60,22 +61,17 @@ def _translate_page(
     page: PageMetadata,
     source_language: str,
     target_language: str,
-    model: str,
-    api_base: str,
-    context_window_tokens: int,
-    max_output_tokens: int,
+    provider: TranslationProvider,
 ) -> TranslatedPageMetadata:
     prompt = TRANSLATION_PROMPT.format(
         source_language=source_language, target_language=target_language
     )
     batches = batch_page_spans(
-        page, prompt, model, context_window_tokens, max_output_tokens
-    )
-    # Ollama's configured context can be smaller than the model's advertised limit.
-    provider_options = (
-        {"num_ctx": context_window_tokens}
-        if model.startswith(("ollama/", "ollama_chat/"))
-        else {}
+        page,
+        prompt,
+        provider.model,
+        provider.context_window_tokens,
+        provider.max_output_tokens,
     )
     translations: dict[int, str] = {}
     warnings: dict[int, str] = {}
@@ -104,36 +100,17 @@ def _translate_page(
             batch.output_tokens,
         )
         try:
-            response = cast(
-                ModelResponse,
-                completion(
-                    model=model,
-                    api_base=api_base,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": prompt,
-                        },
-                        {
-                            "role": "user",
-                            "content": json.dumps(
-                                {"page": page.page, "spans": batch.spans},
-                                ensure_ascii=False,
-                            ),
-                        },
-                    ],
-                    temperature=0,
-                    stream=False,
-                    response_format=build_translation_response_format(
-                        set(batch.spans)
-                    ),
-                    max_tokens=max_output_tokens,
-                    num_retries=0,
-                    **provider_options,
-                ),
+            batch_translations = provider.translate_batch(
+                page.page,
+                batch.spans,
+                prompt,
             )
         except Exception as error:
-            if not is_context_window_error(error):
+            if is_context_window_error(error):
+                reason = "provider context limit"
+            elif isinstance(error, TranslationResponseError):
+                reason = error.reason
+            else:
                 raise
             _queue_smaller_batches(
                 pending_batches,
@@ -142,69 +119,8 @@ def _translate_page(
                 len(batches),
                 page,
                 prompt,
-                model,
-                "provider context limit",
-                perf_counter() - batch_started_at,
-                error,
-            )
-            continue
-
-        if not response.choices:
-            _queue_smaller_batches(
-                pending_batches,
-                current_request,
-                request_number,
-                len(batches),
-                page,
-                prompt,
-                model,
-                "empty model response",
-                perf_counter() - batch_started_at,
-                ValueError("Translation model returned no choices"),
-            )
-            continue
-        choice = response.choices[0]
-        if choice.finish_reason in {"length", "max_tokens"}:
-            _queue_smaller_batches(
-                pending_batches,
-                current_request,
-                request_number,
-                len(batches),
-                page,
-                prompt,
-                model,
-                "response truncated at the output token limit",
-                perf_counter() - batch_started_at,
-                ValueError("Translation response reached the output token limit"),
-            )
-            continue
-        content = choice.message.content
-        if content is None:
-            _queue_smaller_batches(
-                pending_batches,
-                current_request,
-                request_number,
-                len(batches),
-                page,
-                prompt,
-                model,
-                "empty model response",
-                perf_counter() - batch_started_at,
-                ValueError("Translation model returned no content"),
-            )
-            continue
-        try:
-            batch_translations = parse_translations(content, set(batch.spans))
-        except (TypeError, ValueError) as error:
-            _queue_smaller_batches(
-                pending_batches,
-                current_request,
-                request_number,
-                len(batches),
-                page,
-                prompt,
-                model,
-                "invalid or incomplete translation JSON",
+                provider,
+                reason,
                 perf_counter() - batch_started_at,
                 error,
             )
@@ -248,7 +164,7 @@ def _translate_page(
                 )
                 continue
             unchanged_batch = estimate_translation_batch(
-                unchanged_spans, page.page, prompt, model
+                unchanged_spans, page.page, prompt, provider.model
             )
             echo_path = split_path + ("echo",)
             logger.warning(
@@ -280,7 +196,7 @@ def _translate_page(
                     len(batches),
                     page,
                     prompt,
-                    model,
+                    provider,
                     "unchanged source text",
                     perf_counter() - batch_started_at,
                 )
@@ -350,13 +266,13 @@ def _queue_smaller_batches(
     total_batches: int,
     page: PageMetadata,
     prompt: str,
-    model: str,
+    provider: TranslationProvider,
     reason: str,
     elapsed_seconds: float,
     cause: Exception | None = None,
 ) -> None:
     batch, batch_number, split_path = current_request
-    split_batches = split_translation_batch(batch, page.page, prompt, model)
+    split_batches = split_translation_batch(batch, page.page, prompt, provider.model)
     if split_batches is None:
         span_id = next(iter(batch.spans))
         error = ValueError(
@@ -391,14 +307,25 @@ def run_translate_step(
     source_language: str,
     target_language: str,
     *,
+    provider: TranslationProvider | None = None,
     model: str = DEFAULT_TRANSLATION_MODEL,
     api_base: str = DEFAULT_TRANSLATION_API_BASE,
     context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
 ) -> TranslationMetadata:
+    translation_provider = provider or TranslationProviderFactory.create(
+        TranslationProviderType.LITELLM,
+        TranslationProviderConfig(
+            model=model,
+            api_base=api_base,
+            context_window_tokens=context_window_tokens,
+            max_output_tokens=max_output_tokens,
+        ),
+    )
     if (
-        max_output_tokens < 1
-        or context_window_tokens <= max_output_tokens + CONTEXT_SAFETY_TOKENS
+        translation_provider.max_output_tokens < 1
+        or translation_provider.context_window_tokens
+        <= translation_provider.max_output_tokens + CONTEXT_SAFETY_TOKENS
     ):
         raise ValueError(
             "The context window must leave room for input and output tokens"
@@ -406,14 +333,16 @@ def run_translate_step(
     started_at = perf_counter()
     output_file = get_translation_path(ocr_step)
     logger.info(
-        "Translation started model: %s source_language: %s target_language: %s "
+        "Translation started provider: %s model: %s source_language: %s "
+        "target_language: %s "
         "pages: %s context_window_tokens: %s max_output_tokens: %s",
-        model,
+        translation_provider.name,
+        translation_provider.model,
         source_language,
         target_language,
         len(ocr_step.data),
-        context_window_tokens,
-        max_output_tokens,
+        translation_provider.context_window_tokens,
+        translation_provider.max_output_tokens,
     )
     pages: list[TranslatedPageMetadata] = []
     cached_pages = 0
@@ -464,7 +393,8 @@ def run_translate_step(
                 language_id=language_id,
                 source_language=normalized_source_language,
                 source_sha256=hash_translation_source(page),
-                llm_model=model,
+                provider_sha256=translation_provider.cache_identity,
+                llm_model=translation_provider.model,
                 prompt_version=TRANSLATION_PROMPT_VERSION,
             )
             cached_translation = get_completed_translation(key)
@@ -490,10 +420,7 @@ def run_translate_step(
                     page,
                     normalized_source_language,
                     normalized_target_language,
-                    model,
-                    api_base,
-                    context_window_tokens,
-                    max_output_tokens,
+                    translation_provider,
                 )
                 save_translation(key, translated_page)
             except Exception as error:
@@ -517,7 +444,7 @@ def run_translate_step(
 
         result = write_translation_metadata(
             output_file,
-            model,
+            translation_provider.model,
             source_language,
             target_language,
             perf_counter() - started_at,

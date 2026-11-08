@@ -14,6 +14,12 @@ from translate_pdf.ocr2pdf.providers.ocr_provider_factory import OcrProviderFact
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.translate.model.metadata import TranslationMetadata
+from translate_pdf.translate.model.translation_provider_type import (
+    TranslationProviderType,
+)
+from translate_pdf.translate.providers.translation_provider_factory import (
+    TranslationProviderFactory,
+)
 
 # Translation step
 from translate_pdf.translate.translate import run_translate_step
@@ -28,8 +34,8 @@ def main() -> int:
         # "READABLE_SOCRATES"
         # "BOOK_INDEX"
         # "MULTIPLE_PAGE"
-        "MULTIPLE_PAGE_SCANNED"
-        # "FULL_BOOK"
+        # "MULTIPLE_PAGE_SCANNED"
+        "FULL_BOOK"
     )
 
     # OCR Step
@@ -54,11 +60,15 @@ def main() -> int:
     )
 
     # Translation step
+    translation_provider = TranslationProviderFactory.create(
+        TranslationProviderType.LITELLM
+    )
     try:
         translation_step: TranslationMetadata = run_translate_step(
             ocr_step,
             ocr_config.ocr_language.value,
             OCRLanguage.SPANISH.value,
+            provider=translation_provider,
         )
     except Exception as error:  # noqa: BLE001
         logger.error(

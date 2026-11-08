@@ -258,6 +258,7 @@ CREATE TABLE IF NOT EXISTS translations (
     source_language VARCHAR(35) NOT NULL,
 
     source_sha256 BYTEA NOT NULL,
+    provider_sha256 BYTEA NOT NULL,
 
     llm_model VARCHAR(100) NOT NULL,
     prompt_version VARCHAR(50) NOT NULL,
@@ -282,12 +283,16 @@ CREATE TABLE IF NOT EXISTS translations (
         language_id,
         source_language,
         source_sha256,
+        provider_sha256,
         llm_model,
         prompt_version
     ),
 
     CONSTRAINT chk_translation_source_sha256_len
         CHECK (octet_length(source_sha256) = 32),
+
+    CONSTRAINT chk_translation_provider_sha256_len
+        CHECK (octet_length(provider_sha256) = 32),
 
     CONSTRAINT chk_translation_source_language_ascii
         CHECK (octet_length(source_language) = char_length(source_language)),
