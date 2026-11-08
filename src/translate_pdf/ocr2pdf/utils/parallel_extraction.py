@@ -1,4 +1,4 @@
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from multiprocessing import get_context
 from pathlib import Path
@@ -28,13 +28,13 @@ def _initialize_worker(
     _worker_provider.open_page_source(input_path, ocr_config)
 
 
-def _extract_batch(start: int, stop: int) -> PageBatchResult:
+def _extract_batch(page_indices: list[int]) -> PageBatchResult:
     provider = _worker_provider
     if provider is None:
         raise RuntimeError("OCR worker was not initialized")
 
     pages: list[TimedPageResult] = []
-    for page_index in range(start, stop):
+    for page_index in page_indices:
         started_at = perf_counter()
         try:
             result = provider.extract_page_index(page_index)
@@ -48,11 +48,16 @@ def _extract_batch(start: int, stop: int) -> PageBatchResult:
 
 def extract_parallel_pages(
     input_path: Path,
-    page_count: int,
+    page_numbers: Sequence[int],
     ocr_config: OCRConfig,
     provider_factory: Callable[[], PageRangeOcrWorker],
 ) -> Generator[TimedPageResult]:
-    worker_count = min(ocr_config.max_workers, page_count)
+    page_indices = [page_number - 1 for page_number in page_numbers]
+    page_batches = [
+        page_indices[start : start + PAGE_BATCH_SIZE]
+        for start in range(0, len(page_indices), PAGE_BATCH_SIZE)
+    ]
+    worker_count = min(ocr_config.max_workers, len(page_indices))
     max_in_flight = worker_count * MAX_IN_FLIGHT_BATCHES_PER_WORKER
     executor = ProcessPoolExecutor(
         max_workers=worker_count,
@@ -62,31 +67,32 @@ def extract_parallel_pages(
     )
     pending: dict[Future[PageBatchResult], int] = {}
     ready: dict[int, PageBatchResult] = {}
-    next_submit_start = 0
-    next_write_start = 0
-    failure_start: int | None = None
+    next_submit = 0
+    next_write = 0
+    failure_batch: int | None = None
 
     try:
-        while next_write_start < page_count:
+        while next_write < len(page_batches):
             while (
-                failure_start is None
-                and next_submit_start < page_count
+                failure_batch is None
+                and next_submit < len(page_batches)
                 and len(pending) + len(ready) < max_in_flight
             ):
-                start = next_submit_start
-                stop = min(start + PAGE_BATCH_SIZE, page_count)
-                pending[executor.submit(_extract_batch, start, stop)] = start
-                next_submit_start = stop
+                batch_index = next_submit
+                pending[executor.submit(_extract_batch, page_batches[batch_index])] = (
+                    batch_index
+                )
+                next_submit += 1
 
-            batch = ready.pop(next_write_start, None)
+            batch = ready.pop(next_write, None)
             if batch is not None:
                 yield from batch.pages
                 if batch.error is not None:
                     raise batch.error
-                expected_count = min(PAGE_BATCH_SIZE, page_count - next_write_start)
+                expected_count = len(page_batches[next_write])
                 if len(batch.pages) != expected_count:
                     raise RuntimeError("OCR worker returned an incomplete page batch")
-                next_write_start += expected_count
+                next_write += 1
                 continue
 
             if not pending:
@@ -94,15 +100,17 @@ def extract_parallel_pages(
 
             completed, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in completed:
-                start = pending.pop(future)
+                batch_index = pending.pop(future)
                 try:
                     result = future.result()
                 except Exception as error:  # noqa: BLE001 - report worker crashes
                     result = PageBatchResult([], error)
-                ready[start] = result
+                ready[batch_index] = result
                 if result.error is not None:
-                    failure_start = (
-                        start if failure_start is None else min(failure_start, start)
+                    failure_batch = (
+                        batch_index
+                        if failure_batch is None
+                        else min(failure_batch, batch_index)
                     )
     finally:
         for future in pending:

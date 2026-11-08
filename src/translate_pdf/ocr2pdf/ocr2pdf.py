@@ -1,8 +1,18 @@
+from pathlib import Path
+
+from ..shared.database.utils.document_repository import (
+    get_document_by_sha256,
+    get_or_create_document,
+    get_pdf_page_count,
+    hash_ocr_configuration,
+    sha256_file,
+)
 from ..shared.file_context.model.file_context import FileContext
 from ..shared.output.utils.output import (
     copy_input_file,
     generate_run_path,
     get_output_file_name,
+    store_document_file,
 )
 from .model.constant import OCR2PDF_FEATURE_NAME
 from .model.metadata import Ocr2PdfMetadata
@@ -18,15 +28,46 @@ def run_ocr2pdf_step(
 ) -> Ocr2PdfMetadata:
     run_path = generate_run_path(file_context.output_path)
     input_file = copy_input_file(file_context.input_file_path, run_path)
+    file_sha256 = sha256_file(input_file)
+    document = get_document_by_sha256(file_sha256)
+    cached_file = Path(document.file_path) if document is not None else None
+    if (
+        cached_file is None
+        or not cached_file.is_file()
+        or sha256_file(cached_file) != file_sha256
+    ):
+        cached_file = store_document_file(
+            input_file,
+            file_context.output_path,
+            file_sha256,
+        )
+        total_pages = ocr_provider.get_page_count(cached_file)
+        if total_pages is None or total_pages < 1:
+            total_pages = get_pdf_page_count(cached_file)
+        document = get_or_create_document(
+            cached_file,
+            input_file.name,
+            file_sha256,
+            total_pages,
+        )
+    if document is None:
+        raise RuntimeError("Document cache registration failed")
+    extraction_config_sha256 = hash_ocr_configuration(
+        ocr_provider.name,
+        ocr_config,
+    )
     output_file = get_output_file_name(
         run_path,
         OCR2PDF_FEATURE_NAME,
         file_context.name,
     )
     return process_pdf_text_extraction(
-        input_file,
+        cached_file,
         run_path,
         output_file,
         ocr_config,
         ocr_provider,
+        document_id=document.id,
+        extraction_config_sha256=extraction_config_sha256,
+        input_artifact_path=input_file,
     )

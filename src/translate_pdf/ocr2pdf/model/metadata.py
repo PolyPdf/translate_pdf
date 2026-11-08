@@ -26,6 +26,7 @@ class PageMetadata:
 
 @dataclass(frozen=True)
 class Ocr2PdfMetadata:
+    document_id: int
     ocr_provider: str
     duration_seconds: float
     success: bool

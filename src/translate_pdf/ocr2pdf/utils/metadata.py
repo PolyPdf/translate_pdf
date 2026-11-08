@@ -43,6 +43,7 @@ def _normalize_font_family(font_family: str | None) -> str | None:
 
 def write_ocr_metadata(
     run_path: Path,
+    document_id: int,
     artifact_paths: list[Path],
     metadata: list[PageMetadata],
     ocr_provider: str,
@@ -54,6 +55,7 @@ def write_ocr_metadata(
 ) -> tuple[Path, Ocr2PdfMetadata]:
     json_path = run_path / STEP_FILE_NAME
     output = Ocr2PdfMetadata(
+        document_id=document_id,
         ocr_provider=ocr_provider,
         duration_seconds=duration_seconds,
         success=success,
@@ -86,6 +88,7 @@ def serialize_text_metadata(text: TextMetadata) -> dict[str, object]:
 
 def serialize_ocr_metadata(metadata: Ocr2PdfMetadata) -> dict[str, object]:
     return {
+        "documentId": metadata.document_id,
         "ocr_provider": metadata.ocr_provider,
         "durationSeconds": metadata.duration_seconds,
         "success": metadata.success,

@@ -34,4 +34,6 @@ class TranslationMetadata:
     status: str
     error_list: list[str]
     artifacts: list[str]
+    cached_pages: int
+    translated_pages: int
     data: list[TranslatedPageMetadata]

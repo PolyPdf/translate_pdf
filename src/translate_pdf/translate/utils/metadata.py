@@ -30,6 +30,8 @@ def write_translation_metadata(
     source_language: str,
     target_language: str,
     duration_seconds: float,
+    cached_pages: int,
+    translated_pages: int,
     pages: list[TranslatedPageMetadata],
 ) -> TranslationMetadata:
     result = TranslationMetadata(
@@ -41,6 +43,8 @@ def write_translation_metadata(
         status="OK",
         error_list=[],
         artifacts=[output_file.as_posix()],
+        cached_pages=cached_pages,
+        translated_pages=translated_pages,
         data=pages,
     )
     payload = {
@@ -52,6 +56,8 @@ def write_translation_metadata(
         "status": result.status,
         "errorList": result.error_list,
         "artifacts": result.artifacts,
+        "cachedPages": result.cached_pages,
+        "translatedPages": result.translated_pages,
         "data": [
             {
                 "page": page.page,

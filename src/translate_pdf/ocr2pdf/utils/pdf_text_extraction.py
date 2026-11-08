@@ -1,14 +1,25 @@
 import logging
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 from typing import BinaryIO
 
+import psycopg2
+
+from ...shared.database.model.cached_page import CachedPage
+from ...shared.database.utils.document_repository import (
+    begin_page_extraction,
+    fail_page_extractions,
+    get_pdf_page_count,
+    load_cached_pages,
+    save_page_extraction,
+)
+from ...shared.model.extraction_quality import ExtractionQuality
+from ...shared.model.page_extraction_method import PageExtractionMethod
 from ..model.constant import PAGE_BATCH_SIZE
 from ..model.metadata import Ocr2PdfMetadata, PageMetadata
 from ..model.ocr_config import OCRConfig
-from ..model.ocr_result import OcrResult
 from ..model.page_batch_result import TimedPageResult
 from ..providers.ocr_provider import OcrProvider
 from ..providers.page_range_ocr_worker import PageRangeOcrWorker
@@ -18,21 +29,20 @@ from .step_report import write_step_reports
 logger = logging.getLogger(__name__)
 
 
-def _write_page_data(
-    result: OcrResult,
-    output: BinaryIO,
-) -> PageMetadata:
-    output.write(result.text.encode(encoding="utf8"))
+def _write_page_data(page_content: str, output: BinaryIO) -> None:
+    output.write(page_content.encode(encoding="utf8"))
     output.write(bytes((12,)))
-    return PageMetadata(page=result.page_number, text=result.metadata)
 
 
 def _extract_serial_pages(
     input_path: Path,
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
+    page_numbers: Sequence[int],
 ) -> Generator[TimedPageResult]:
-    with closing(ocr_provider.extract_pages(input_path, ocr_config)) as pages:
+    with closing(
+        ocr_provider.extract_pages_for_numbers(input_path, ocr_config, page_numbers)
+    ) as pages:
         while True:
             started_at = perf_counter()
             try:
@@ -44,16 +54,25 @@ def _extract_serial_pages(
 
 def _parallel_extraction_parameters(
     provider_factory: Callable[[], PageRangeOcrWorker] | None,
-    page_count: int | None,
+    missing_page_count: int,
     max_workers: int,
-) -> tuple[Callable[[], PageRangeOcrWorker], int] | None:
-    if provider_factory is None or page_count is None:
+) -> Callable[[], PageRangeOcrWorker] | None:
+    if provider_factory is None:
         return None
-    if page_count <= 1:
+    if missing_page_count <= 1:
         return None
     if max_workers <= 1:
         return None
-    return provider_factory, page_count
+    return provider_factory
+
+
+def _write_available_pages(
+    output_file: Path,
+    page_content_by_number: dict[int, str],
+) -> None:
+    with output_file.open("wb") as output:
+        for page_number in sorted(page_content_by_number):
+            _write_page_data(page_content_by_number[page_number], output)
 
 
 def process_pdf_text_extraction(
@@ -62,9 +81,14 @@ def process_pdf_text_extraction(
     output_file: Path,
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
+    *,
+    document_id: int,
+    extraction_config_sha256: bytes,
+    input_artifact_path: Path,
 ) -> Ocr2PdfMetadata:
     started_at = perf_counter()
-    page_metadata: list[PageMetadata] = []
+    page_metadata_by_number: dict[int, PageMetadata] = {}
+    page_content_by_number: dict[int, str] = {}
     ocr_attempted = False
     logger.info(
         "PDF text extraction started input: %s output: %s",
@@ -73,34 +97,68 @@ def process_pdf_text_extraction(
     )
 
     try:
-        provider_factory = ocr_provider.parallel_worker_factory()
-        page_count = (
-            ocr_provider.get_page_count(input_path)
-            if provider_factory is not None
-            else None
+        page_count = ocr_provider.get_page_count(input_path)
+        if page_count is None or page_count < 1:
+            page_count = get_pdf_page_count(input_path)
+        cached_pages: dict[int, CachedPage] = {
+            page_number: cached_page
+            for page_number, cached_page in load_cached_pages(
+                document_id, extraction_config_sha256
+            ).items()
+            if page_number <= page_count
+        }
+        for page_number, cached_page in cached_pages.items():
+            page_content_by_number[page_number] = cached_page.page_content
+            page_metadata_by_number[page_number] = cached_page.metadata
+            ocr_attempted = (
+                ocr_attempted
+                or cached_page.extraction_method is not PageExtractionMethod.NATIVE
+            )
+
+        missing_page_numbers = [
+            page_number
+            for page_number in range(1, page_count + 1)
+            if page_number not in cached_pages
+        ]
+        for page_number in missing_page_numbers:
+            begin_page_extraction(
+                document_id,
+                page_number,
+                extraction_config_sha256,
+            )
+        logger.info(
+            "PDF extraction cache reused_pages: %s missing_pages: %s total_pages: %s",
+            len(cached_pages),
+            len(missing_page_numbers),
+            page_count,
         )
 
+        provider_factory = ocr_provider.parallel_worker_factory()
         parallel_parameters = _parallel_extraction_parameters(
-            provider_factory, page_count, ocr_config.max_workers
+            provider_factory, len(missing_page_numbers), ocr_config.max_workers
         )
         if parallel_parameters is not None:
-            worker_factory, parallel_page_count = parallel_parameters
             pages = extract_parallel_pages(
                 input_path,
-                parallel_page_count,
+                missing_page_numbers,
                 ocr_config,
-                worker_factory,
+                parallel_parameters,
             )
             logger.info(
                 "PDF text extraction parallel workers: %s batch_pages: %s",
-                min(ocr_config.max_workers, parallel_page_count),
+                min(ocr_config.max_workers, len(missing_page_numbers)),
                 PAGE_BATCH_SIZE,
             )
         else:
-            pages = _extract_serial_pages(input_path, ocr_config, ocr_provider)
+            pages = _extract_serial_pages(
+                input_path,
+                ocr_config,
+                ocr_provider,
+                missing_page_numbers,
+            )
             logger.info("PDF text extraction serial provider: %s", ocr_provider.name)
 
-        with output_file.open("wb") as out, closing(pages):
+        with closing(pages):
             for timed_page in pages:
                 result = timed_page.result
                 logger.warning(
@@ -114,12 +172,48 @@ def process_pdf_text_extraction(
                     result.ocr_attempted,
                     result.native_fallback,
                     timed_page.duration_seconds,
-                    len(page_metadata) + 1,
-                    page_count if page_count is not None else "?",
+                    len(page_content_by_number) + 1,
+                    page_count,
                 )
                 ocr_attempted = ocr_attempted or result.ocr_attempted
-                page_metadata.append(_write_page_data(result, out))
+                metadata = PageMetadata(page=result.page_number, text=result.metadata)
+                extraction_method = (
+                    PageExtractionMethod.NATIVE_FALLBACK
+                    if result.native_fallback
+                    else PageExtractionMethod.OCR
+                    if result.ocr_attempted
+                    else PageExtractionMethod.NATIVE
+                )
+                quality_status = (
+                    ExtractionQuality.LOW_CONFIDENCE
+                    if result.native_fallback
+                    else ExtractionQuality.PASSED
+                )
+                save_page_extraction(
+                    document_id,
+                    result.page_number,
+                    result.text,
+                    extraction_config_sha256,
+                    extraction_method,
+                    quality_status,
+                    metadata,
+                )
+                page_content_by_number[result.page_number] = result.text
+                page_metadata_by_number[result.page_number] = metadata
+
+        if len(page_content_by_number) != page_count:
+            raise RuntimeError("OCR extraction did not produce all PDF pages")
+        _write_available_pages(output_file, page_content_by_number)
     except Exception as error:
+        try:
+            fail_page_extractions(document_id, type(error).__name__)
+        except psycopg2.Error as persistence_error:
+            logger.error(
+                "Failed to store OCR page failure error_type: %s",
+                type(persistence_error).__name__,
+            )
+        if page_content_by_number:
+            _write_available_pages(output_file, page_content_by_number)
         duration_seconds = perf_counter() - started_at
         logger.error(
             "PDF text extraction failed input: %s output: %s error_type: %s",
@@ -129,9 +223,10 @@ def process_pdf_text_extraction(
         )
         write_step_reports(
             run_path,
-            input_path,
+            document_id,
+            input_artifact_path,
             output_file,
-            page_metadata,
+            [page_metadata_by_number[number] for number in sorted(page_metadata_by_number)],
             ocr_provider.name,
             duration_seconds,
             need_ocr=ocr_attempted,
@@ -144,15 +239,16 @@ def process_pdf_text_extraction(
         duration_seconds = perf_counter() - started_at
         logger.info(
             "PDF text extraction completed pages: %s ocr_attempted: %s output: %s",
-            len(page_metadata),
+            len(page_metadata_by_number),
             ocr_attempted,
             output_file.as_posix(),
         )
         return write_step_reports(
             run_path,
-            input_path,
+            document_id,
+            input_artifact_path,
             output_file,
-            page_metadata,
+            [page_metadata_by_number[number] for number in sorted(page_metadata_by_number)],
             ocr_provider.name,
             duration_seconds,
             need_ocr=ocr_attempted,

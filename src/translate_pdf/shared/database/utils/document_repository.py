@@ -1,0 +1,312 @@
+import hashlib
+import json
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import cast
+
+import pymupdf
+
+from ....ocr2pdf.model.metadata import BoundingBox, PageMetadata, TextMetadata
+from ....ocr2pdf.model.ocr_config import OCRConfig
+from ...config.database import open_connection
+from ...model.document import Document
+from ...model.extraction_quality import ExtractionQuality
+from ...model.page_extraction_method import PageExtractionMethod
+from ..model.cached_page import CachedPage
+from ..model.constant import OCR_CACHE_VERSION
+
+
+def sha256_file(file_path: Path) -> bytes:
+    digest = hashlib.sha256()
+    with file_path.open("rb") as input_file:
+        for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def get_pdf_page_count(file_path: Path) -> int:
+    with pymupdf.open(file_path) as document:
+        if document.page_count < 1:
+            raise ValueError("Input PDF must contain at least one page")
+        return document.page_count
+
+
+def hash_ocr_configuration(provider_name: str, ocr_config: OCRConfig) -> bytes:
+    payload = json.dumps(
+        {
+            "cacheVersion": OCR_CACHE_VERSION,
+            "provider": provider_name,
+            "config": asdict(ocr_config),
+        },
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).digest()
+
+
+def get_or_create_document(
+    file_path: Path,
+    file_name: str,
+    file_sha256: bytes,
+    total_pages: int,
+) -> Document:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO documents (file_name, file_path, file_sha256, total_pages)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (file_sha256) DO UPDATE SET
+                file_name = EXCLUDED.file_name,
+                file_path = EXCLUDED.file_path,
+                total_pages = EXCLUDED.total_pages
+            RETURNING id, file_name, file_path, file_sha256, total_pages,
+                      created_at, updated_at
+            """,
+            (
+                file_name,
+                file_path.resolve().as_posix(),
+                file_sha256,
+                total_pages,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError("Database did not return the stored document")
+        return _document_from_row(row)
+
+
+def get_document_by_sha256(file_sha256: bytes) -> Document | None:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT id, file_name, file_path, file_sha256, total_pages,
+                   created_at, updated_at
+            FROM documents
+            WHERE file_sha256 = %s
+            """,
+            (file_sha256,),
+        )
+        row = cursor.fetchone()
+        return None if row is None else _document_from_row(row)
+
+
+def load_cached_pages(
+    document_id: int,
+    extraction_config_sha256: bytes,
+) -> dict[int, CachedPage]:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT page_number, page_content, content_sha256,
+                   extraction_method, page_metadata
+            FROM document_pages
+            WHERE document_id = %s
+              AND extraction_config_sha256 = %s
+              AND extraction_status = 'COMPLETED'
+              AND quality_status = 'PASSED'
+              AND page_content IS NOT NULL
+              AND content_sha256 IS NOT NULL
+              AND extraction_method IS NOT NULL
+              AND page_metadata IS NOT NULL
+            ORDER BY page_number
+            """,
+            (document_id, extraction_config_sha256),
+        )
+        cached_pages: dict[int, CachedPage] = {}
+        for row in cursor.fetchall():
+            page_number = int(row[0])
+            cached_pages[page_number] = CachedPage(
+                page_content=str(row[1]),
+                content_sha256=bytes(row[2]),
+                extraction_method=PageExtractionMethod(str(row[3])),
+                metadata=_page_metadata_from_json(row[4]),
+            )
+        return cached_pages
+
+
+def begin_page_extraction(
+    document_id: int,
+    page_number: int,
+    extraction_config_sha256: bytes,
+) -> None:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO document_pages (
+                document_id,
+                page_number,
+                extraction_status,
+                quality_status,
+                extraction_config_sha256,
+                attempts,
+                started_at
+            )
+            VALUES (%s, %s, 'PROCESSING', 'UNKNOWN', %s, 1, CURRENT_TIMESTAMP)
+            ON CONFLICT (document_id, page_number) DO UPDATE SET
+                page_content = NULL,
+                content_sha256 = NULL,
+                extraction_method = NULL,
+                page_metadata = NULL,
+                extraction_config_sha256 = EXCLUDED.extraction_config_sha256,
+                extraction_status = 'PROCESSING',
+                quality_status = 'UNKNOWN',
+                error_message = NULL,
+                attempts = document_pages.attempts + 1,
+                started_at = CURRENT_TIMESTAMP,
+                extracted_at = NULL
+            """,
+            (document_id, page_number, extraction_config_sha256),
+        )
+
+
+def save_page_extraction(
+    document_id: int,
+    page_number: int,
+    page_content: str,
+    extraction_config_sha256: bytes,
+    extraction_method: PageExtractionMethod,
+    quality_status: ExtractionQuality,
+    metadata: PageMetadata,
+) -> None:
+    content_sha256 = hashlib.sha256(page_content.encode("utf-8")).digest()
+    page_metadata = json.dumps(_page_metadata_to_dict(metadata), ensure_ascii=False)
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE document_pages
+            SET page_content = %s,
+                content_sha256 = %s,
+                extraction_method = %s,
+                extraction_config_sha256 = %s,
+                page_metadata = %s::jsonb,
+                extraction_status = 'COMPLETED',
+                quality_status = %s,
+                error_message = NULL,
+                extracted_at = CURRENT_TIMESTAMP
+            WHERE document_id = %s AND page_number = %s
+            """,
+            (
+                page_content,
+                content_sha256,
+                extraction_method.value,
+                extraction_config_sha256,
+                page_metadata,
+                quality_status.value,
+                document_id,
+                page_number,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError("OCR page was not registered before saving")
+
+
+def fail_page_extractions(
+    document_id: int,
+    error_type: str,
+) -> None:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE document_pages
+            SET extraction_status = 'FAILED',
+                quality_status = 'FAILED',
+                error_message = %s
+            WHERE document_id = %s
+              AND extraction_status = 'PROCESSING'
+            """,
+            (error_type[:1000], document_id),
+        )
+
+
+def _document_from_row(row: object) -> Document:
+    values = cast(tuple[object, ...], row)
+    if len(values) != 7:
+        raise RuntimeError("Database returned an incomplete document record")
+    return Document(
+        id=_as_int(values[0]),
+        file_name=str(values[1]),
+        file_path=str(values[2]),
+        file_sha256=_as_bytes(values[3]),
+        total_pages=_as_int(values[4]),
+        created_at=cast(datetime, values[5]),
+        updated_at=cast(datetime, values[6]),
+    )
+
+
+def _page_metadata_to_dict(page: PageMetadata) -> dict[str, object]:
+    return {
+        "page": page.page,
+        "text": [
+            {
+                "text": span.text,
+                "fontFamily": span.font_family,
+                "fontSize": span.font_size,
+                "boundingBox": {
+                    "x": span.bounding_box.x,
+                    "y": span.bounding_box.y,
+                    "width": span.bounding_box.width,
+                    "height": span.bounding_box.height,
+                },
+            }
+            for span in page.text
+        ],
+    }
+
+
+def _page_metadata_from_json(value: object) -> PageMetadata:
+    data = _as_dict(value)
+    page_number = _as_int(data["page"])
+    raw_spans = data["text"]
+    if not isinstance(raw_spans, list):
+        raise TypeError("Stored OCR page metadata has an invalid text list")
+    spans: list[TextMetadata] = []
+    for raw_span in raw_spans:
+        span = _as_dict(raw_span)
+        bounding_box = _as_dict(span["boundingBox"])
+        font_family = span["fontFamily"]
+        spans.append(
+            TextMetadata(
+                text=str(span["text"]),
+                font_family=str(font_family) if font_family is not None else None,
+                font_size=str(span["fontSize"]),
+                bounding_box=BoundingBox(
+                    x=_as_float(bounding_box["x"]),
+                    y=_as_float(bounding_box["y"]),
+                    width=_as_float(bounding_box["width"]),
+                    height=_as_float(bounding_box["height"]),
+                ),
+            )
+        )
+    return PageMetadata(page=page_number, text=spans)
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise TypeError("Stored OCR page metadata is invalid")
+    return cast(dict[str, object], value)
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        return int(value)
+    raise TypeError("Stored database integer has an invalid type")
+
+
+def _as_bytes(value: object) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, memoryview):
+        return value.tobytes()
+    raise TypeError("Stored database hash has an invalid type")
+
+
+def _as_float(value: object) -> float:
+    if isinstance(value, (float, int)):
+        return float(value)
+    if isinstance(value, str):
+        return float(value)
+    raise TypeError("Stored OCR coordinate has an invalid type")

@@ -10,10 +10,14 @@ def write_translation_step_report(
     duration_seconds: float,
     success: bool,
     error_list: list[str],
+    cached_pages: int,
+    translated_pages: int,
 ) -> None:
     step: StepRun = {
         "step": TRANSLATION_FEATURE_NAME,
         "durationSeconds": duration_seconds,
+        "cachedPages": cached_pages,
+        "translatedPages": translated_pages,
         "success": success,
         "status": "OK" if success else "ERROR",
         "errorList": error_list,

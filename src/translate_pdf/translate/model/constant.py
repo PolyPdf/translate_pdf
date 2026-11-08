@@ -1,4 +1,6 @@
-DEFAULT_TRANSLATION_MODEL = "ollama_chat/gemma3:12b"
+import hashlib
+
+DEFAULT_TRANSLATION_MODEL = "ollama_chat/gemma3:4b"
 DEFAULT_TRANSLATION_API_BASE = "http://localhost:11434"
 DEFAULT_CONTEXT_WINDOW_TOKENS = 8192
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
@@ -46,3 +48,7 @@ OUTPUT RULES:
 - Return exactly one translation for each supplied span.
 - Do not include explanations or wrap the response in Markdown or code fences.
 """
+
+TRANSLATION_PROMPT_VERSION = hashlib.sha256(
+    TRANSLATION_PROMPT.encode("utf-8")
+).hexdigest()[:40]

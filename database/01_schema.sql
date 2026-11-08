@@ -129,7 +129,10 @@ CREATE TABLE IF NOT EXISTS document_pages (
     -- language, version, or preprocessing safely misses the cache.
     ocr_confidence NUMERIC(5,4),
     ocr_provider VARCHAR(100),
-    extraction_config_sha256 BYTEA,
+    extraction_config_sha256 BYTEA NOT NULL,
+
+    -- OCR layout metadata is needed to rebuild run artifacts from page cache.
+    page_metadata JSONB,
 
     extraction_method page_extraction_method DEFAULT NULL,
 
@@ -231,6 +234,14 @@ CREATE TABLE IF NOT EXISTS languages (
         CHECK (octet_length(language_tag::text) = char_length(language_tag::text))
 );
 
+INSERT INTO languages (language_tag, language_name)
+VALUES
+    ('eng', 'English'),
+    ('jpn', 'Japanese'),
+    ('spa', 'Spanish')
+ON CONFLICT (language_tag) DO UPDATE
+SET language_name = EXCLUDED.language_name;
+
 
 -- =============================================
 -- TRANSLATIONS
@@ -244,6 +255,7 @@ CREATE TABLE IF NOT EXISTS translations (
 
     page_id BIGINT NOT NULL,
     language_id BIGINT NOT NULL,
+    source_language VARCHAR(35) NOT NULL,
 
     source_sha256 BYTEA NOT NULL,
 
@@ -251,6 +263,7 @@ CREATE TABLE IF NOT EXISTS translations (
     prompt_version VARCHAR(50) NOT NULL,
 
     translated_content TEXT,
+    span_translations JSONB,
     confidence NUMERIC(5,4),
 
     status processing_status NOT NULL DEFAULT 'PENDING',
@@ -267,6 +280,7 @@ CREATE TABLE IF NOT EXISTS translations (
     CONSTRAINT uq_translation_version UNIQUE (
         page_id,
         language_id,
+        source_language,
         source_sha256,
         llm_model,
         prompt_version
@@ -274,6 +288,9 @@ CREATE TABLE IF NOT EXISTS translations (
 
     CONSTRAINT chk_translation_source_sha256_len
         CHECK (octet_length(source_sha256) = 32),
+
+    CONSTRAINT chk_translation_source_language_ascii
+        CHECK (octet_length(source_language) = char_length(source_language)),
 
     -- Replaces CHARACTER SET ascii on these two columns
     CONSTRAINT chk_translation_llm_model_ascii
@@ -294,7 +311,10 @@ CREATE TABLE IF NOT EXISTS translations (
     CONSTRAINT chk_translation_completed
         CHECK (
             status <> 'COMPLETED'
-            OR translated_content IS NOT NULL
+            OR (
+                translated_content IS NOT NULL
+                AND span_translations IS NOT NULL
+            )
         ),
 
     CONSTRAINT fk_translation_page

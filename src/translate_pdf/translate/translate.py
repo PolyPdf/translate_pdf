@@ -1,11 +1,26 @@
 import json
 import logging
+from collections.abc import Sequence
 from time import perf_counter
 from typing import cast
 
+import psycopg2
 from litellm import ModelResponse, completion
 
 from ..ocr2pdf.model.metadata import Ocr2PdfMetadata, PageMetadata
+from ..shared.database.model.translation_key import TranslationKey
+from ..shared.database.utils.translation_repository import (
+    begin_translation,
+    fail_translation,
+    get_completed_translation,
+    get_target_language_id,
+    get_translation_page_sources,
+    hash_translation_source,
+    save_translation,
+)
+from ..shared.model.extraction_quality import ExtractionQuality
+from ..shared.model.processing_status import ProcessingStatus
+from ..shared.model.translation import TranslationSpan
 from .model.constant import (
     CONTEXT_SAFETY_TOKENS,
     DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -13,6 +28,7 @@ from .model.constant import (
     DEFAULT_TRANSLATION_API_BASE,
     DEFAULT_TRANSLATION_MODEL,
     TRANSLATION_PROMPT,
+    TRANSLATION_PROMPT_VERSION,
 )
 from .model.metadata import (
     TextTranslationMetadata,
@@ -283,6 +299,14 @@ def _translate_page(
             perf_counter() - batch_started_at,
         )
 
+    return _build_translated_page(page, translations, warnings)
+
+
+def _build_translated_page(
+    page: PageMetadata,
+    translations: dict[int, str],
+    warnings: dict[int, str],
+) -> TranslatedPageMetadata:
     return TranslatedPageMetadata(
         page=page.page,
         text=[
@@ -299,6 +323,24 @@ def _translate_page(
             for index, span in enumerate(page.text)
         ],
     )
+
+
+def _restore_cached_page(
+    page: PageMetadata,
+    span_translations: Sequence[TranslationSpan],
+) -> TranslatedPageMetadata | None:
+    expected_indices = list(range(len(page.text)))
+    if [span["index"] for span in span_translations] != expected_indices:
+        return None
+    translations = {
+        int(span["index"]): str(span["translation"]) for span in span_translations
+    }
+    warnings = {
+        int(span["index"]): str(span["warning"])
+        for span in span_translations
+        if span["warning"] is not None
+    }
+    return _build_translated_page(page, translations, warnings)
 
 
 def _queue_smaller_batches(
@@ -374,23 +416,97 @@ def run_translate_step(
         max_output_tokens,
     )
     pages: list[TranslatedPageMetadata] = []
+    cached_pages = 0
+    translated_pages = 0
     try:
+        page_sources = get_translation_page_sources(ocr_step.document_id)
+        missing_page_sources = [
+            page.page
+            for page in ocr_step.data
+            if page.page not in page_sources
+        ]
+        if missing_page_sources:
+            raise RuntimeError(
+                "OCR page records are missing for pages: "
+                + ", ".join(str(page) for page in missing_page_sources)
+            )
+        ineligible_pages = [
+            page.page
+            for page in ocr_step.data
+            if page_sources[page.page].extraction_status
+            is not ProcessingStatus.COMPLETED
+            or page_sources[page.page].quality_status is not ExtractionQuality.PASSED
+        ]
+        if ineligible_pages:
+            raise ValueError(
+                "OCR pages are not eligible for translation: "
+                + ", ".join(str(page) for page in ineligible_pages)
+            )
+
+        normalized_target_language = target_language.strip().casefold()
+        language_id = get_target_language_id(normalized_target_language)
+        normalized_source_language = source_language.strip().casefold()
+        if (
+            not normalized_source_language
+            or len(normalized_source_language) > 35
+            or not normalized_source_language.isascii()
+        ):
+            raise ValueError("Source language must be an ASCII language tag")
+
         for page in ocr_step.data:
             page_started_at = perf_counter()
             logger.info(
                 "Translation page started page: %s spans: %s", page.page, len(page.text)
             )
-            pages.append(
-                _translate_page(
+            source_page = page_sources[page.page]
+            key = TranslationKey(
+                page_id=source_page.id,
+                language_id=language_id,
+                source_language=normalized_source_language,
+                source_sha256=hash_translation_source(page),
+                llm_model=model,
+                prompt_version=TRANSLATION_PROMPT_VERSION,
+            )
+            cached_translation = get_completed_translation(key)
+            cached_page = (
+                _restore_cached_page(page, cached_translation.span_translations)
+                if cached_translation is not None
+                else None
+            )
+            if cached_page is not None:
+                pages.append(cached_page)
+                cached_pages += 1
+                logger.info(
+                    "Translation page reused page: %s progress: %s/%s",
+                    page.page,
+                    len(pages),
+                    len(ocr_step.data),
+                )
+                continue
+
+            begin_translation(key)
+            try:
+                translated_page = _translate_page(
                     page,
-                    source_language,
-                    target_language,
+                    normalized_source_language,
+                    normalized_target_language,
                     model,
                     api_base,
                     context_window_tokens,
                     max_output_tokens,
                 )
-            )
+                save_translation(key, translated_page)
+            except Exception as error:
+                try:
+                    fail_translation(key, type(error).__name__)
+                except psycopg2.Error as persistence_error:
+                    logger.error(
+                        "Failed to store translation failure error_type: %s",
+                        type(persistence_error).__name__,
+                    )
+                raise
+            pages.append(translated_page)
+            translated_pages += 1
             logger.info(
                 "Translation page completed page: %s elapsed_seconds: %.3f progress: %s/%s",
                 page.page,
@@ -405,19 +521,34 @@ def run_translate_step(
             source_language,
             target_language,
             perf_counter() - started_at,
+            cached_pages,
+            translated_pages,
             pages,
         )
     except Exception as error:
         write_translation_step_report(
-            output_file, perf_counter() - started_at, False, [type(error).__name__]
+            output_file,
+            perf_counter() - started_at,
+            False,
+            [type(error).__name__],
+            cached_pages,
+            translated_pages,
         )
         raise
     write_translation_step_report(
-        output_file, result.duration_seconds, result.success, result.error_list
+        output_file,
+        result.duration_seconds,
+        result.success,
+        result.error_list,
+        result.cached_pages,
+        result.translated_pages,
     )
     logger.info(
-        "Translation completed pages: %s elapsed_seconds: %.3f output: %s",
+        "Translation completed pages: %s cached_pages: %s translated_pages: %s "
+        "elapsed_seconds: %.3f output: %s",
         len(pages),
+        cached_pages,
+        translated_pages,
         result.duration_seconds,
         output_file.as_posix(),
     )

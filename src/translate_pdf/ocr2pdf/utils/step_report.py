@@ -9,6 +9,7 @@ from .metadata import write_ocr_metadata
 
 def write_step_reports(
     run_path: Path,
+    document_id: int,
     input_file: Path,
     output_file: Path,
     page_metadata: list[PageMetadata],
@@ -24,6 +25,7 @@ def write_step_reports(
         artifact_paths.append(output_file)
     step_path, step_metadata = write_ocr_metadata(
         output_file.parent,
+        document_id,
         artifact_paths,
         page_metadata,
         ocr_provider,
