@@ -17,6 +17,9 @@ from translate_pdf.translate.model.metadata import TranslationMetadata
 from translate_pdf.translate.model.translation_provider_type import (
     TranslationProviderType,
 )
+from translate_pdf.translate.model.translation_request_error import (
+    TranslationRequestError,
+)
 from translate_pdf.translate.providers.translation_provider_factory import (
     TranslationProviderFactory,
 )
@@ -71,10 +74,13 @@ def main() -> int:
             provider=translation_provider,
         )
     except Exception as error:  # noqa: BLE001
-        logger.error(
-            "Translation step failed (%s). See run.json for details.",
-            type(error).__name__,
-        )
+        if isinstance(error, TranslationRequestError):
+            logger.error("Translation step failed: %s", error)
+        else:
+            logger.error(
+                "Translation step failed (%s). See run.json for details.",
+                type(error).__name__,
+            )
         return 1
 
     logger.info(

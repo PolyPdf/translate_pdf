@@ -16,7 +16,11 @@ _CONTEXT_ERROR_MARKERS = (
 
 
 def is_context_window_error(error: Exception) -> bool:
-    message = str(error).casefold()
+    message = str(error)
+    provider_message = getattr(error, "message", None)
+    if isinstance(provider_message, str):
+        message += " " + provider_message
+    message = message.casefold()
     error_type = type(error).__name__.casefold()
     status_code: object = getattr(error, "status_code", None)
     has_context_error_type = "context" in error_type and any(

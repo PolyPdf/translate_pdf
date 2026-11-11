@@ -184,7 +184,7 @@ def save_translation(key: TranslationKey, page: TranslatedPageMetadata) -> None:
             raise RuntimeError("Translation was not registered before saving")
 
 
-def fail_translation(key: TranslationKey, error_type: str) -> None:
+def fail_translation(key: TranslationKey, error_message: str) -> None:
     with open_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
@@ -200,7 +200,7 @@ def fail_translation(key: TranslationKey, error_type: str) -> None:
               AND llm_model = %s
               AND prompt_version = %s
             """,
-            (error_type[:1000], *_key_values(key)),
+            (error_message[:1000], *_key_values(key)),
         )
 
 

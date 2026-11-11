@@ -36,6 +36,7 @@ from .model.metadata import (
 from .model.text_batch import TranslationBatch
 from .model.translation_provider_config import TranslationProviderConfig
 from .model.translation_provider_type import TranslationProviderType
+from .model.translation_request_error import TranslationRequestError
 from .model.translation_response_error import TranslationResponseError
 from .providers.translation_provider import TranslationProvider
 from .providers.translation_provider_factory import TranslationProviderFactory
@@ -45,6 +46,7 @@ from .utils.batching import (
     split_translation_batch,
 )
 from .utils.echo import find_unchanged_text_ids
+from .utils.error_details import format_translation_request_error
 from .utils.metadata import get_translation_path, write_translation_metadata
 from .utils.retry import is_context_window_error
 from .utils.step_report import write_translation_step_report
@@ -111,19 +113,56 @@ def _translate_page(
             elif isinstance(error, TranslationResponseError):
                 reason = error.reason
             else:
-                raise
-            _queue_smaller_batches(
-                pending_batches,
-                current_request,
-                request_number,
-                len(batches),
-                page,
-                prompt,
-                provider,
-                reason,
-                perf_counter() - batch_started_at,
-                error,
-            )
+                request_error = format_translation_request_error(
+                    error,
+                    page_number=page.page,
+                    batch_number=batch_number,
+                    total_batches=len(batches),
+                    request_number=request_number,
+                    split_path=_format_split_path(split_path),
+                    span_count=len(batch.spans),
+                    estimated_input_tokens=batch.input_tokens,
+                    estimated_output_tokens=batch.output_tokens,
+                    elapsed_seconds=perf_counter() - batch_started_at,
+                    provider_name=provider.name,
+                    model=provider.model,
+                    reason="provider request failed",
+                    source_texts=tuple(batch.spans.values()),
+                )
+                logger.error("%s", request_error)
+                raise request_error from error
+            try:
+                _queue_smaller_batches(
+                    pending_batches,
+                    current_request,
+                    request_number,
+                    len(batches),
+                    page,
+                    prompt,
+                    provider,
+                    reason,
+                    perf_counter() - batch_started_at,
+                    error,
+                )
+            except ValueError as split_error:
+                request_error = format_translation_request_error(
+                    error,
+                    page_number=page.page,
+                    batch_number=batch_number,
+                    total_batches=len(batches),
+                    request_number=request_number,
+                    split_path=_format_split_path(split_path),
+                    span_count=len(batch.spans),
+                    estimated_input_tokens=batch.input_tokens,
+                    estimated_output_tokens=batch.output_tokens,
+                    elapsed_seconds=perf_counter() - batch_started_at,
+                    provider_name=provider.name,
+                    model=provider.model,
+                    reason=f"{reason}; {split_error}",
+                    source_texts=tuple(batch.spans.values()),
+                )
+                logger.error("%s", request_error)
+                raise request_error from error
             continue
 
         unchanged_ids = find_unchanged_text_ids(
@@ -424,8 +463,13 @@ def run_translate_step(
                 )
                 save_translation(key, translated_page)
             except Exception as error:
+                failure_detail = (
+                    str(error)
+                    if isinstance(error, TranslationRequestError)
+                    else type(error).__name__
+                )
                 try:
-                    fail_translation(key, type(error).__name__)
+                    fail_translation(key, failure_detail)
                 except psycopg2.Error as persistence_error:
                     logger.error(
                         "Failed to store translation failure error_type: %s",
@@ -453,11 +497,16 @@ def run_translate_step(
             pages,
         )
     except Exception as error:
+        failure_detail = (
+            str(error)
+            if isinstance(error, TranslationRequestError)
+            else type(error).__name__
+        )
         write_translation_step_report(
             output_file,
             perf_counter() - started_at,
             False,
-            [type(error).__name__],
+            [failure_detail],
             cached_pages,
             translated_pages,
         )
