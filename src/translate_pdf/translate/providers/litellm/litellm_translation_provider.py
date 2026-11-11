@@ -17,7 +17,7 @@ class LiteLLMTranslationProvider(TranslationProvider):
             {
                 "provider": self.name,
                 "model": config.model,
-                "api_base": config.api_base,
+                "api_base": config.resolved_api_base,
                 "context_window_tokens": config.context_window_tokens,
                 "max_output_tokens": config.max_output_tokens,
                 "temperature": 0,
@@ -64,7 +64,7 @@ class LiteLLMTranslationProvider(TranslationProvider):
             ModelResponse,
             completion(
                 model=self.model,
-                api_base=self._config.api_base,
+                api_base=self._config.resolved_api_base,
                 messages=[
                     {"role": "system", "content": prompt},
                     {

@@ -85,6 +85,7 @@ def process_pdf_text_extraction(
     document_id: int,
     extraction_config_sha256: bytes,
     input_artifact_path: Path,
+    no_cache: bool = False,
 ) -> Ocr2PdfMetadata:
     started_at = perf_counter()
     page_metadata_by_number: dict[int, PageMetadata] = {}
@@ -100,13 +101,17 @@ def process_pdf_text_extraction(
         page_count = ocr_provider.get_page_count(input_path)
         if page_count is None or page_count < 1:
             page_count = get_pdf_page_count(input_path)
-        cached_pages: dict[int, CachedPage] = {
-            page_number: cached_page
-            for page_number, cached_page in load_cached_pages(
-                document_id, extraction_config_sha256
-            ).items()
-            if page_number <= page_count
-        }
+        cached_pages: dict[int, CachedPage] = (
+            {}
+            if no_cache
+            else {
+                page_number: cached_page
+                for page_number, cached_page in load_cached_pages(
+                    document_id, extraction_config_sha256
+                ).items()
+                if page_number <= page_count
+            }
+        )
         for page_number, cached_page in cached_pages.items():
             page_content_by_number[page_number] = cached_page.page_content
             page_metadata_by_number[page_number] = cached_page.metadata
@@ -127,10 +132,12 @@ def process_pdf_text_extraction(
                 extraction_config_sha256,
             )
         logger.info(
-            "PDF extraction cache reused_pages: %s missing_pages: %s total_pages: %s",
+            "PDF extraction cache reused_pages: %s missing_pages: %s total_pages: %s "
+            "no_cache: %s",
             len(cached_pages),
             len(missing_page_numbers),
             page_count,
+            no_cache,
         )
 
         provider_factory = ocr_provider.parallel_worker_factory()

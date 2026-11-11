@@ -1,0 +1,46 @@
+ version: 1
+no_cache: false
+
+document:
+  name: MULTIPLE_PAGE_SCANNED
+
+ocr:
+  provider: rapidocr
+  language: japanese
+  dpi: medium
+  max_workers: 2
+  minimum_extracted_text_length: 3
+  minimum_drawing_count_for_ocr: 100
+  minimum_image_coverage_for_ocr: 0.5
+
+translation:
+  provider: litellm
+  model: ollama_chat/translategemma:12b
+#  api_base: http://localhost:11434
+  # Omit api_base to use provider defaults. Ollama uses http://localhost:11434.
+  # Set this only when overriding the endpoint, for example: http://localhost:11434
+  context_window_tokens: 8192
+  max_output_tokens: 2048
+  # source_language defaults to the OCR language.
+  source_language: jpn
+  target_language: spa
+
+# Future user settings (comments only; not accepted by this version):
+# paths:
+#   input: assets/input
+#   output: assets/output
+# ocr:
+#   page_batch_size: 4
+#   max_in_flight_batches_per_worker: 2
+# translation:
+#   temperature: 0
+#   retries: 0
+#   context_safety_tokens: 512
+#   token_estimate_margin: 1.25
+#   output_token_expansion: 2
+# database:
+#   connection_retries: 3
+#   connection_retry_delay_seconds: 1
+#
+# Provider credentials stay out of this file. LiteLLM reads provider keys from
+# the relevant environment variables when using hosted models.

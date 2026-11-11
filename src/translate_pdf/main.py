@@ -3,25 +3,19 @@ import logging
 import psycopg2
 
 # OCR2PDF step
-from translate_pdf.ocr2pdf.model.constant import DEFAULT_OCR_WORKERS
 from translate_pdf.ocr2pdf.model.metadata import Ocr2PdfMetadata
-from translate_pdf.ocr2pdf.model.ocr_config import OCRConfig
-from translate_pdf.ocr2pdf.model.ocr_dpi import OCRDpi
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
-from translate_pdf.ocr2pdf.model.ocr_provider_type import OcrProviderType
 from translate_pdf.ocr2pdf.ocr2pdf import run_ocr2pdf_step
 from translate_pdf.ocr2pdf.providers.ocr_provider_factory import OcrProviderFactory
+from translate_pdf.shared.config.model.app_config_error import AppConfigError
 
 # Shared dependencies
 from translate_pdf.shared.config.model.constant import (
     DATABASE_CONNECTION_MAX_RETRIES,
 )
+from translate_pdf.shared.config.utils.app_config import load_app_config
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.translate.model.metadata import TranslationMetadata
-from translate_pdf.translate.model.translation_provider_type import (
-    TranslationProviderType,
-)
 from translate_pdf.translate.model.translation_request_error import (
     TranslationRequestError,
 )
@@ -37,26 +31,20 @@ logger = logging.getLogger(__name__)
 
 def main() -> int:
     configure_logging()
-    file_context = FileContext.from_name(
-        # "READABLE_MEDICINE"
-        # "READABLE_SOCRATES"
-        # "BOOK_INDEX"
-        # "MULTIPLE_PAGE"
-        "MULTIPLE_PAGE_SCANNED"
-        # "FULL_BOOK"
-    )
+    try:
+        app_config = load_app_config()
+    except AppConfigError as error:
+        logger.error("Application config failed: %s", error)
+        return 1
+
+    file_context = FileContext.from_name(app_config.document_name)
 
     # OCR Step
-    ocr_config = OCRConfig(
-        ocr_language=OCRLanguage.JAPANESE,
-        ocr_dpi=OCRDpi.MEDIUM,
-        max_workers=DEFAULT_OCR_WORKERS,
-    )
-
-    provider = OcrProviderFactory.create(OcrProviderType.RAPIDOCR)
+    ocr_config = app_config.ocr
+    provider = OcrProviderFactory.create(app_config.ocr_provider)
     try:
         ocr_step: Ocr2PdfMetadata = run_ocr2pdf_step(
-            file_context, ocr_config, provider
+            file_context, ocr_config, provider, no_cache=app_config.no_cache
         )
     except psycopg2.OperationalError as error:
         logger.error(
@@ -79,14 +67,15 @@ def main() -> int:
 
     # Translation step
     translation_provider = TranslationProviderFactory.create(
-        TranslationProviderType.LITELLM
+        app_config.translation_provider, app_config.translation
     )
     try:
         translation_step: TranslationMetadata = run_translate_step(
             ocr_step,
-            ocr_config.ocr_language.value,
-            OCRLanguage.SPANISH.value,
+            app_config.source_language or ocr_config.ocr_language.value,
+            app_config.target_language,
             provider=translation_provider,
+            no_cache=app_config.no_cache,
         )
     except psycopg2.OperationalError as error:
         logger.error(

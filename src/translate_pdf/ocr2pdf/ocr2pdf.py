@@ -25,6 +25,8 @@ def run_ocr2pdf_step(
     file_context: FileContext,
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
+    *,
+    no_cache: bool = False,
 ) -> Ocr2PdfMetadata:
     run_path = generate_run_path(file_context.output_path)
     input_file = file_context.input_file_path
@@ -89,4 +91,5 @@ def run_ocr2pdf_step(
         document_id=document.id,
         extraction_config_sha256=extraction_config_sha256,
         input_artifact_path=cached_file,
+        no_cache=no_cache,
     )

@@ -18,6 +18,7 @@ wheels/
 **/assets/documents
 
 .env
+/app-config.yml
 
 # Database data directories (MariaDB legacy and PostgreSQL)
 data/

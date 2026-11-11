@@ -12,7 +12,7 @@ from .constant import (
 @dataclass(frozen=True)
 class TranslationProviderConfig:
     model: str = DEFAULT_TRANSLATION_MODEL
-    api_base: str = DEFAULT_TRANSLATION_API_BASE
+    api_base: str | None = None
     context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
 
@@ -25,3 +25,11 @@ class TranslationProviderConfig:
             raise ValueError(
                 "The context window must leave room for input and output tokens"
             )
+
+    @property
+    def resolved_api_base(self) -> str | None:
+        if self.api_base is not None:
+            return self.api_base
+        if self.model.startswith(("ollama/", "ollama_chat/")):
+            return DEFAULT_TRANSLATION_API_BASE
+        return None

@@ -8,10 +8,11 @@ authors = [
 ]
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    "litellm>=1.106.2",
+    "litellm==1.109.0",
     "psycopg2>=2.9.13",
     "pymupdf>=2.0",
-    "pymupdf4llm==2.0",
+    "pymupdf4llm==2.1",
+    "pyyaml>=6.0.2",
     "python-dotenv>=1.2.4",
     "rapidocr>=3.9.1",
 ]

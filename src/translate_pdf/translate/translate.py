@@ -353,6 +353,7 @@ def run_translate_step(
     api_base: str = DEFAULT_TRANSLATION_API_BASE,
     context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+    no_cache: bool = False,
 ) -> TranslationMetadata:
     translation_provider = provider or TranslationProviderFactory.create(
         TranslationProviderType.LITELLM,
@@ -376,7 +377,7 @@ def run_translate_step(
     logger.info(
         "Translation started provider: %s model: %s source_language: %s "
         "target_language: %s "
-        "pages: %s context_window_tokens: %s max_output_tokens: %s",
+        "pages: %s context_window_tokens: %s max_output_tokens: %s no_cache: %s",
         translation_provider.name,
         translation_provider.model,
         source_language,
@@ -384,6 +385,7 @@ def run_translate_step(
         len(ocr_step.data),
         translation_provider.context_window_tokens,
         translation_provider.max_output_tokens,
+        no_cache,
     )
     pages: list[TranslatedPageMetadata] = []
     cached_pages = 0
@@ -438,7 +440,9 @@ def run_translate_step(
                 llm_model=translation_provider.model,
                 prompt_version=TRANSLATION_PROMPT_VERSION,
             )
-            cached_translation = get_completed_translation(key)
+            cached_translation = (
+                None if no_cache else get_completed_translation(key)
+            )
             cached_page = (
                 _restore_cached_page(page, cached_translation.span_translations)
                 if cached_translation is not None
