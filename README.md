@@ -16,8 +16,9 @@ to remember what the fk i need to do)
 
 * Input (PDF)
 * OCR (If needed, some times text is already readable)
-* Check for the right font to use if the **fontFamilly** is null
-* Identify language (for translation purposes)
+~~* Check for the right font to use if the **fontFamilly** is null~~ no need to this, pymupdf handles it already and this will be the users choice
+~~* Identify language (for translation purposes) if language identifier is set to 'auto' we will run a quick check on what language we are working on.~~
+> Nah we aint doing that let the user tell what the language is coming from
 * Add black boxes on the spots where we had the previous languages (dim of black boxes should be personalized between 0
   to 1, eg:  0.6)
 * Translate (Source language > Target Language), maybe using an LLM or traditional AI
@@ -27,6 +28,8 @@ The things listed above in `Initial Idea` are the **MVP** everything else is jus
 
 - Once everything is done we should create a CICD that builds this app in to a uv build running tests and looking for at
   least 90% coverage
+
+
 
 ## My Thoughts
 

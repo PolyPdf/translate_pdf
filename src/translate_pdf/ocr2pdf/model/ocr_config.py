@@ -28,3 +28,21 @@ class OCRConfig:
             raise TypeError("max_workers must be an integer")
         if self.max_workers < 1:
             raise ValueError("max_workers must be at least 1")
+        if (
+            isinstance(self.minimum_extracted_text_length, bool)
+            or not isinstance(self.minimum_extracted_text_length, int)
+            or self.minimum_extracted_text_length < 0
+        ):
+            raise ValueError("minimum_extracted_text_length must be non-negative")
+        if (
+            isinstance(self.minimum_drawing_count_for_ocr, bool)
+            or not isinstance(self.minimum_drawing_count_for_ocr, int)
+            or self.minimum_drawing_count_for_ocr < 0
+        ):
+            raise ValueError("minimum_drawing_count_for_ocr must be non-negative")
+        if (
+            isinstance(self.minimum_image_coverage_for_ocr, bool)
+            or not isinstance(self.minimum_image_coverage_for_ocr, (int, float))
+            or not 0 <= self.minimum_image_coverage_for_ocr <= 1
+        ):
+            raise ValueError("minimum_image_coverage_for_ocr must be between 0 and 1")

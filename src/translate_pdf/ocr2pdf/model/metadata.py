@@ -1,32 +1,38 @@
+from dataclasses import dataclass
 from typing import TypedDict
 
 
-class BoundingBox(TypedDict):
+@dataclass(frozen=True)
+class BoundingBox:
     x: float
     y: float
     width: float
     height: float
 
 
-class TextMetadata(TypedDict):
+@dataclass(frozen=True)
+class TextMetadata:
     text: str
-    fontFamily: str | None
-    fontSize: str
-    boundingBox: BoundingBox
+    font_family: str | None
+    font_size: str
+    bounding_box: BoundingBox
 
 
-class PageMetadata(TypedDict):
+@dataclass(frozen=True)
+class PageMetadata:
     page: int
     text: list[TextMetadata]
 
 
-class StepMetadata(TypedDict):
+@dataclass(frozen=True)
+class Ocr2PdfMetadata:
+    document_id: int
     ocr_provider: str
-    durationSeconds: float
+    duration_seconds: float
     success: bool
-    neededOcr: bool
+    needed_ocr: bool
     status: str
-    errorList: list[str]
+    error_list: list[str]
     artifacts: list[str]
     data: list[PageMetadata]
 

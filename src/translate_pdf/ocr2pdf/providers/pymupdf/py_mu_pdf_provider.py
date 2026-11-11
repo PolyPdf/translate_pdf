@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -68,15 +68,31 @@ class PyMuPDFProvider(PyMuPDFPageProvider):
         self,
         input_path: Path,
         ocr_config: OCRConfig,
+        page_numbers: Sequence[int] | None = None,
     ) -> Generator[OcrResult]:
         with pdf_runtime(), pymupdf.open(input_path) as doc:
-            for page_index in range(doc.page_count):
+            page_indices = (
+                range(doc.page_count)
+                if page_numbers is None
+                else (page_number - 1 for page_number in page_numbers)
+            )
+            for page_index in page_indices:
+                if not 0 <= page_index < doc.page_count:
+                    raise ValueError("Requested OCR page is outside the PDF")
                 logger.info(
                     "PDF text extraction started page: %s provider: %s",
                     page_index + 1,
                     self.name,
                 )
                 yield self.extract_page(doc.load_page(page_index), ocr_config)
+
+    def extract_pages_for_numbers(
+        self,
+        input_path: Path,
+        ocr_config: OCRConfig,
+        page_numbers: Sequence[int],
+    ) -> Generator[OcrResult]:
+        yield from self.extract_pages(input_path, ocr_config, page_numbers)
 
     def extract_page(
         self,

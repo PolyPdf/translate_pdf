@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      # The image admin account. The application role named by APP_USER is
+      # created by 00_init.sql and connects with APP_PASSWORD.
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-translate_pdf}
+      POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
+      APP_USER: ${APP_USER:?APP_USER is required}
+      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+#    [!] - Dev only
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - ./database:/docker-entrypoint-initdb.d:ro
+      - ${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
