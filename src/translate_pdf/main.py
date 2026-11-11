@@ -1,5 +1,7 @@
 import logging
 
+import psycopg2
+
 # OCR2PDF step
 from translate_pdf.ocr2pdf.model.constant import DEFAULT_OCR_WORKERS
 from translate_pdf.ocr2pdf.model.metadata import Ocr2PdfMetadata
@@ -11,6 +13,9 @@ from translate_pdf.ocr2pdf.ocr2pdf import run_ocr2pdf_step
 from translate_pdf.ocr2pdf.providers.ocr_provider_factory import OcrProviderFactory
 
 # Shared dependencies
+from translate_pdf.shared.config.model.constant import (
+    DATABASE_CONNECTION_MAX_RETRIES,
+)
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.translate.model.metadata import TranslationMetadata
@@ -37,8 +42,8 @@ def main() -> int:
         # "READABLE_SOCRATES"
         # "BOOK_INDEX"
         # "MULTIPLE_PAGE"
-        # "MULTIPLE_PAGE_SCANNED"
-        "FULL_BOOK"
+        "MULTIPLE_PAGE_SCANNED"
+        # "FULL_BOOK"
     )
 
     # OCR Step
@@ -49,7 +54,17 @@ def main() -> int:
     )
 
     provider = OcrProviderFactory.create(OcrProviderType.RAPIDOCR)
-    ocr_step: Ocr2PdfMetadata = run_ocr2pdf_step(file_context, ocr_config, provider)
+    try:
+        ocr_step: Ocr2PdfMetadata = run_ocr2pdf_step(
+            file_context, ocr_config, provider
+        )
+    except psycopg2.OperationalError as error:
+        logger.error(
+            "Could not connect to the database after %s attempts: %s",
+            DATABASE_CONNECTION_MAX_RETRIES + 1,
+            error,
+        )
+        return 1
 
     if not ocr_step.success:
         logger.error("step 1: OCR failed stopping here")
@@ -73,6 +88,13 @@ def main() -> int:
             OCRLanguage.SPANISH.value,
             provider=translation_provider,
         )
+    except psycopg2.OperationalError as error:
+        logger.error(
+            "Could not connect to the database after %s attempts: %s",
+            DATABASE_CONNECTION_MAX_RETRIES + 1,
+            error,
+        )
+        return 1
     except Exception as error:  # noqa: BLE001
         if isinstance(error, TranslationRequestError):
             logger.error("Translation step failed: %s", error)

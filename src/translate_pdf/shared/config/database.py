@@ -1,11 +1,20 @@
+import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from time import sleep
 
 import psycopg2
 from dotenv import load_dotenv
 from psycopg2.extensions import connection as PgConnection
+
+from .model.constant import (
+    DATABASE_CONNECTION_MAX_RETRIES,
+    DATABASE_CONNECTION_RETRY_DELAY_SECONDS,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -38,7 +47,24 @@ class DatabaseConfig:
 
 
 def get_connection() -> PgConnection:
-    return DatabaseConfig.from_env().connect()
+    config = DatabaseConfig.from_env()
+    max_attempts = DATABASE_CONNECTION_MAX_RETRIES + 1
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return config.connect()
+        except psycopg2.OperationalError:
+            if attempt == max_attempts:
+                raise
+            logger.warning(
+                "Database connection failed; retrying in %s second(s) "
+                "(attempt %s of %s).",
+                DATABASE_CONNECTION_RETRY_DELAY_SECONDS,
+                attempt,
+                max_attempts,
+            )
+            sleep(DATABASE_CONNECTION_RETRY_DELAY_SECONDS)
+
+    raise RuntimeError("Database connection retry loop ended unexpectedly")
 
 
 @contextmanager
