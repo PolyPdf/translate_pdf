@@ -48,7 +48,7 @@ from .utils.batching import (
 from .utils.echo import find_unchanged_text_ids
 from .utils.error_details import format_translation_request_error
 from .utils.metadata import get_translation_path, write_translation_metadata
-from .utils.retry import is_context_window_error
+from .utils.retry import is_context_window_error, is_output_repetition_error
 from .utils.step_report import write_translation_step_report
 
 logger = logging.getLogger(__name__)
@@ -110,6 +110,8 @@ def _translate_page(
         except Exception as error:
             if is_context_window_error(error):
                 reason = "provider context limit"
+            elif is_output_repetition_error(error):
+                reason = "provider output repetition limit"
             elif isinstance(error, TranslationResponseError):
                 reason = error.reason
             else:
