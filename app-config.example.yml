@@ -1,4 +1,4 @@
- version: 1
+version: 1
 no_cache: false
 
 document:
@@ -6,6 +6,11 @@ document:
 
 ocr:
   provider: rapidocr
+  # This is the input file language, so make sure to use the right one.
+  # Available OCR languages:
+  # - eng / english (English)
+  # - jpn / japanese (Japanese)
+  # - spa / spanish (Spanish)
   language: japanese
   dpi: medium
   max_workers: 2
@@ -21,7 +26,13 @@ translation:
   # Set this only when overriding the endpoint, for example: http://localhost:11434
   context_window_tokens: 8192
   max_output_tokens: 2048
-  # source_language defaults to the OCR language.
+  # Default registered target languages:
+  # - eng (English)
+  # - jpn (Japanese)
+  # - spa (Spanish)
+  # Other target tags must be registered in the database.
+  # source_language defaults to the OCR language and may use any ASCII tag
+  # with at most 35 characters.
   source_language: jpn
   target_language: spa
 

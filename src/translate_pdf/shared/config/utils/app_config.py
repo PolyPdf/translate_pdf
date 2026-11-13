@@ -277,7 +277,11 @@ def _read_nonempty_string(value: object, setting_path: str) -> str:
 
 
 def _read_path(value: object, setting_path: str, base_directory: Path) -> Path:
-    configured_path = Path(_read_nonempty_string(value, setting_path))
+    configured_path = (
+        value
+        if isinstance(value, Path)
+        else Path(_read_nonempty_string(value, setting_path))
+    )
     if configured_path.is_absolute():
         return configured_path
     return base_directory / configured_path
