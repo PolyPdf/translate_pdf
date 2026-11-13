@@ -7,6 +7,7 @@ from ..shared.database.utils.document_repository import (
     hash_ocr_configuration,
     sha256_file,
 )
+from ..shared.database.utils.run_repository import create_processing_run
 from ..shared.file_context.model.file_context import FileContext
 from ..shared.output.utils.output import (
     generate_run_path,
@@ -82,10 +83,11 @@ def run_ocr2pdf_step(
         OCR2PDF_FEATURE_NAME,
         file_context.name,
     )
+    run_id = create_processing_run(document.id, run_path)
     return process_pdf_text_extraction(
         cached_file,
-        run_path,
         output_file,
+        run_id,
         ocr_config,
         ocr_provider,
         document_id=document.id,

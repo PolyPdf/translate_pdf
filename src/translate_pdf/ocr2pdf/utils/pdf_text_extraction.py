@@ -77,8 +77,8 @@ def _write_available_pages(
 
 def process_pdf_text_extraction(
     input_path: Path,
-    run_path: Path,
     output_file: Path,
+    run_id: int,
     ocr_config: OCRConfig,
     ocr_provider: OcrProvider,
     *,
@@ -229,7 +229,7 @@ def process_pdf_text_extraction(
             type(error).__name__,
         )
         write_step_reports(
-            run_path,
+            run_id,
             document_id,
             input_artifact_path,
             output_file,
@@ -251,7 +251,7 @@ def process_pdf_text_extraction(
             output_file.as_posix(),
         )
         return write_step_reports(
-            run_path,
+            run_id,
             document_id,
             input_artifact_path,
             output_file,

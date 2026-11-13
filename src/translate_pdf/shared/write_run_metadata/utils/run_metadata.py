@@ -1,19 +1,18 @@
 import json
 from pathlib import Path
-from typing import cast
 
+from ...database.utils.run_repository import (
+    get_processing_run_path,
+    get_processing_run_steps,
+)
 from ..model.constant import RUN_FILE_NAME
 from ..model.run_metadata import RunMetadata, StepRun
 
 
-def write_run_metadata(run_path: Path, steps: list[StepRun]) -> Path:
+def write_run_metadata(run_id: int) -> Path:
+    run_path = get_processing_run_path(run_id)
     json_path = run_path / RUN_FILE_NAME
-    steps_by_name: dict[str, StepRun] = {}
-    if json_path.is_file():
-        previous = cast(RunMetadata, json.loads(json_path.read_text(encoding="utf-8")))
-        steps_by_name.update((step["step"], step) for step in previous["steps"])
-    steps_by_name.update((step["step"], step) for step in steps)
-    steps = list(steps_by_name.values())
+    steps: list[StepRun] = get_processing_run_steps(run_id)
     error_list = [error for step in steps for error in step["errorList"]]
     artifacts = list(
         dict.fromkeys(artifact for step in steps for artifact in step["artifacts"])

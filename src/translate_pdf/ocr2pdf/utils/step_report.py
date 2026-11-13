@@ -1,14 +1,15 @@
 from pathlib import Path
 
+from ...shared.database.utils.run_repository import save_processing_run_step
 from ...shared.write_run_metadata.model.run_metadata import StepRun
 from ...shared.write_run_metadata.utils.run_metadata import write_run_metadata
 from ..model.constant import OCR2PDF_FEATURE_NAME
 from ..model.metadata import Ocr2PdfMetadata, PageMetadata
-from .metadata import write_ocr_metadata
+from .metadata import serialize_ocr_metadata, write_ocr_metadata
 
 
 def write_step_reports(
-    run_path: Path,
+    run_id: int,
     document_id: int,
     input_file: Path,
     output_file: Path,
@@ -25,6 +26,7 @@ def write_step_reports(
         artifact_paths.append(output_file)
     step_path, step_metadata = write_ocr_metadata(
         output_file.parent,
+        run_id,
         document_id,
         artifact_paths,
         page_metadata,
@@ -44,5 +46,15 @@ def write_step_reports(
         "errorList": error_list,
         "artifacts": [path.as_posix() for path in step_artifacts],
     }
-    write_run_metadata(run_path, [step])
+    save_processing_run_step(
+        run_id,
+        step["step"],
+        step["success"],
+        step["status"],
+        step["errorList"],
+        step["artifacts"],
+        duration_seconds=step["durationSeconds"],
+        result=serialize_ocr_metadata(step_metadata),
+    )
+    write_run_metadata(run_id)
     return step_metadata

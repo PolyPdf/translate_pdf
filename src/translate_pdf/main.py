@@ -37,7 +37,13 @@ def main() -> int:
         logger.error("Application config failed: %s", error)
         return 1
 
-    file_context = FileContext.from_name(app_config.document_name)
+    file_context = FileContext.from_name(
+        app_config.document_name,
+        input_file_path=(
+            app_config.input_directory / f"{app_config.document_name}.pdf"
+        ),
+        output_path=app_config.output_directory,
+    )
 
     # OCR Step
     ocr_config = app_config.ocr
@@ -71,7 +77,7 @@ def main() -> int:
     )
     try:
         translation_step: TranslationMetadata = run_translate_step(
-            ocr_step,
+            ocr_step.run_id,
             app_config.source_language or ocr_config.ocr_language.value,
             app_config.target_language,
             provider=translation_provider,

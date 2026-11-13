@@ -4,8 +4,14 @@ from time import perf_counter
 
 import psycopg2
 
-from ..ocr2pdf.model.metadata import Ocr2PdfMetadata, PageMetadata
+from ..ocr2pdf.model.constant import OCR2PDF_FEATURE_NAME
+from ..ocr2pdf.model.metadata import PageMetadata
+from ..ocr2pdf.utils.metadata import deserialize_ocr_metadata
 from ..shared.database.model.translation_key import TranslationKey
+from ..shared.database.utils.run_repository import (
+    get_processing_run_path,
+    get_processing_run_step_result,
+)
 from ..shared.database.utils.translation_repository import (
     begin_translation,
     fail_translation,
@@ -344,7 +350,7 @@ def _queue_smaller_batches(
 
 
 def run_translate_step(
-    ocr_step: Ocr2PdfMetadata,
+    run_id: int,
     source_language: str,
     target_language: str,
     *,
@@ -373,7 +379,12 @@ def run_translate_step(
             "The context window must leave room for input and output tokens"
         )
     started_at = perf_counter()
-    output_file = get_translation_path(ocr_step)
+    run_path = get_processing_run_path(run_id)
+    output_file = get_translation_path(run_path)
+    ocr_step = deserialize_ocr_metadata(
+        get_processing_run_step_result(run_id, OCR2PDF_FEATURE_NAME),
+        run_id,
+    )
     logger.info(
         "Translation started provider: %s model: %s source_language: %s "
         "target_language: %s "
@@ -509,6 +520,7 @@ def run_translate_step(
             else type(error).__name__
         )
         write_translation_step_report(
+            run_id,
             output_file,
             perf_counter() - started_at,
             False,
@@ -518,12 +530,14 @@ def run_translate_step(
         )
         raise
     write_translation_step_report(
+        run_id,
         output_file,
         result.duration_seconds,
         result.success,
         result.error_list,
         result.cached_pages,
         result.translated_pages,
+        result=result,
     )
     logger.info(
         "Translation completed pages: %s cached_pages: %s translated_pages: %s "

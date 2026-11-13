@@ -42,7 +42,7 @@ def load_app_config(path: Path | None = None) -> AppConfig:
 
     try:
         raw_config = _yaml.safe_load(yaml_text)
-        return _parse_app_config(raw_config)
+        return _parse_app_config(raw_config, config_path.parent)
     except _yaml.YAMLError as error:
         raise AppConfigError(
             f"Invalid YAML in application config at {config_path}: {error}"
@@ -53,11 +53,16 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         ) from error
 
 
-def _parse_app_config(raw_config: object) -> AppConfig:
+def _parse_app_config(
+    raw_config: object, config_directory: Path | None = None
+) -> AppConfig:
     defaults = AppConfig.defaults()
+    base_directory = config_directory or Path.cwd()
     root = _as_mapping(raw_config, "root", allow_empty_document=True)
     _reject_unknown_keys(
-        root, {"version", "no_cache", "document", "ocr", "translation"}, "root"
+        root,
+        {"version", "no_cache", "document", "paths", "ocr", "translation"},
+        "root",
     )
 
     version = root.get("version", APP_CONFIG_VERSION)
@@ -73,6 +78,15 @@ def _parse_app_config(raw_config: object) -> AppConfig:
         document.get("name", defaults.document_name), "document.name"
     )
 
+    paths = _as_mapping(root.get("paths", {}), "paths")
+    _reject_unknown_keys(paths, {"input", "output"}, "paths")
+    input_directory = _read_path(
+        paths.get("input", defaults.input_directory), "paths.input", base_directory
+    )
+    output_directory = _read_path(
+        paths.get("output", defaults.output_directory), "paths.output", base_directory
+    )
+
     ocr_provider, ocr_config = _parse_ocr(root.get("ocr", {}), defaults)
     (
         translation_provider,
@@ -83,6 +97,8 @@ def _parse_app_config(raw_config: object) -> AppConfig:
 
     return AppConfig(
         document_name=document_name,
+        input_directory=input_directory,
+        output_directory=output_directory,
         no_cache=no_cache,
         ocr_provider=ocr_provider,
         ocr=ocr_config,
@@ -258,6 +274,13 @@ def _read_nonempty_string(value: object, setting_path: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{setting_path} must be a non-empty string")
     return value.strip()
+
+
+def _read_path(value: object, setting_path: str, base_directory: Path) -> Path:
+    configured_path = Path(_read_nonempty_string(value, setting_path))
+    if configured_path.is_absolute():
+        return configured_path
+    return base_directory / configured_path
 
 
 def _read_boolean(value: object, setting_path: str) -> bool:

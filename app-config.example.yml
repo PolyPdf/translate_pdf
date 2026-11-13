@@ -25,10 +25,11 @@ translation:
   source_language: jpn
   target_language: spa
 
-# Future user settings (comments only; not accepted by this version):
+# Optional directories. Relative paths are resolved from this config file.
 # paths:
 #   input: assets/input
 #   output: assets/output
+# Future user settings (comments only; not accepted by this version):
 # ocr:
 #   page_batch_size: 4
 #   max_in_flight_batches_per_worker: 2
