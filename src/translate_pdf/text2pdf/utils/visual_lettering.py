@@ -215,21 +215,18 @@ def _fit_lettering(
         other_boxes,
         use_ocr_bounds=use_ocr_bounds,
     ):
-        with pymupdf.open() as scratch:
-            scratch_page = scratch.new_page(
-                width=page.rect.width, height=page.rect.height
+        try:
+            size = _insert_lettering(
+                page,
+                candidate.placement,
+                text,
+                fonts,
+                candidate.config,
+                minimum_scale=candidate.minimum_scale,
+                fit_only=True,
             )
-            try:
-                size = _insert_lettering(
-                    scratch_page,
-                    candidate.placement,
-                    text,
-                    fonts,
-                    candidate.config,
-                    minimum_scale=candidate.minimum_scale,
-                )
-            except LetteringFitError:
-                continue
+        except LetteringFitError:
+            continue
         return replace(candidate, actual_font_size=size)
     return None
 
@@ -241,6 +238,10 @@ def _available_fonts(
         return fonts
     path = Path(family)
     if path.is_file():
+        resolved_path = path.resolve()
+        for font in fonts:
+            if font.path.resolve() == resolved_path:
+                return (font,)
         metrics = ImageFont.truetype(path.as_posix(), size=1000)
         name, style = metrics.getname()
         return (FontAsset(name or path.stem, style or "Regular", path, metrics),)
@@ -270,9 +271,10 @@ def _insert_lettering(
     config: Text2PdfConfig,
     *,
     minimum_scale: float = LAYOUT_MINIMUM_TEXT_SCALE,
+    fit_only: bool = False,
 ) -> float:
     asset = fonts[placement.font_index]
-    font = pymupdf.Font(fontfile=asset.path.as_posix())
+    font = asset.pdf_font
     if any(
         not font.has_glyph(ord(character))
         for character in text
@@ -310,6 +312,29 @@ def _insert_lettering(
         f"font-style: {'italic' if placement.italic else 'normal'};}}"
     )
     html = "<div>" + "<br>".join(escape(line) for line in text.splitlines()) + "</div>"
+    archive = pymupdf.Archive(asset.path.parent.as_posix())
+    if fit_only:
+        if not 0 <= minimum_scale <= 1:
+            raise ValueError("minimum_scale must be in [0, 1]")
+        if placement.rotation in (90, 270):
+            fitting_rect = pymupdf.Rect(0, 0, rect.height, rect.width)
+        else:
+            fitting_rect = pymupdf.Rect(0, 0, rect.width, rect.height)
+        story = pymupdf.Story(
+            html=html, user_css="body {margin:1px;}" + css, archive=archive
+        )
+        fit = story.fit_scale(
+            fitting_rect,
+            scale_min=1,
+            scale_max=None if minimum_scale == 0 else 1 / minimum_scale,
+            flags=pymupdf.mupdf.FZ_PLACE_STORY_FLAG_NO_OVERFLOW,
+        )
+        if not fit.big_enough:
+            raise LetteringFitError(
+                "Translated lettering cannot fit within its planned text region"
+            )
+        scale = 1 / fit.parameter
+        return size * scale
     document = page.parent
     if document is None:
         raise ValueError("Cannot insert lettering on an orphan page")
@@ -318,7 +343,7 @@ def _insert_lettering(
         rect,
         html,
         css=css,
-        archive=pymupdf.Archive(asset.path.parent.as_posix()),
+        archive=archive,
         rotate=placement.rotation,
         scale_low=minimum_scale,
     )

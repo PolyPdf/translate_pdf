@@ -1,5 +1,4 @@
 import base64
-import json
 import logging
 
 import pymupdf
@@ -8,6 +7,7 @@ from ...ocr2pdf.model.metadata import BoundingBox, PageMetadata
 from ...shared.document.model.document_type import DocumentType
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.litellm.utils.completion import complete
+from ...shared.litellm.utils.payload import compact_json
 from ...translate.model.metadata import TranslatedPageMetadata
 from ..model.constant import (
     LAYOUT_IMAGE_DPI,
@@ -87,7 +87,8 @@ def evaluate_page_layout(
         ],
         "spans": items,
     }
-    request_text = json.dumps(payload, ensure_ascii=False)
+    payload_text = compact_json(payload)
+    request_text = payload_text
     schema = build_layout_response_format(len(fonts))
     for attempt in range(1, LAYOUT_MAX_ATTEMPTS + 1):
         response = complete(
@@ -138,8 +139,5 @@ def evaluate_page_layout(
                 LAYOUT_MAX_ATTEMPTS,
                 error,
             )
-            request_text = (
-                json.dumps(payload, ensure_ascii=False)
-                + f"\nCorrect this validation issue: {error}"
-            )
+            request_text = f"{payload_text}\nCorrect this validation issue: {error}"
     raise RuntimeError("Page layout attempts exhausted")

@@ -68,6 +68,8 @@ def _translate_page(
     target_language: str,
     provider: TranslationProvider,
 ) -> TranslatedPageMetadata:
+    if source_language == target_language:
+        return _build_translated_page(page, {}, {})
     prompt = TRANSLATION_PROMPT.format(
         source_language=source_language, target_language=target_language
     )
@@ -291,6 +293,11 @@ def _restore_cached_page(
 ) -> TranslatedPageMetadata | None:
     expected_indices = list(range(len(page.text)))
     if [span["index"] for span in span_translations] != expected_indices:
+        return None
+    if any(
+        source.text.strip() and not stored["translation"].strip()
+        for source, stored in zip(page.text, span_translations, strict=True)
+    ):
         return None
     translations = {
         int(span["index"]): str(span["translation"]) for span in span_translations

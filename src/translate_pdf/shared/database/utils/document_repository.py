@@ -133,6 +133,16 @@ def begin_page_extraction(
     page_number: int,
     extraction_config_sha256: bytes,
 ) -> None:
+    begin_page_extractions(document_id, [page_number], extraction_config_sha256)
+
+
+def begin_page_extractions(
+    document_id: int,
+    page_numbers: list[int],
+    extraction_config_sha256: bytes,
+) -> None:
+    if not page_numbers:
+        return
     with open_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
@@ -145,7 +155,8 @@ def begin_page_extraction(
                 attempts,
                 started_at
             )
-            VALUES (%s, %s, 'PROCESSING', 'UNKNOWN', %s, 1, CURRENT_TIMESTAMP)
+            SELECT %s, page_number, 'PROCESSING', 'UNKNOWN', %s, 1, CURRENT_TIMESTAMP
+            FROM unnest(%s::integer[]) AS requested(page_number)
             ON CONFLICT (document_id, page_number) DO UPDATE SET
                 page_content = NULL,
                 content_sha256 = NULL,
@@ -159,7 +170,7 @@ def begin_page_extraction(
                 started_at = CURRENT_TIMESTAMP,
                 extracted_at = NULL
             """,
-            (document_id, page_number, extraction_config_sha256),
+            (document_id, extraction_config_sha256, page_numbers),
         )
 
 

@@ -1,28 +1,30 @@
-import json
 from math import ceil
 
 from ...ocr2pdf.model.metadata import PageMetadata
-from ...shared.litellm.utils.completion import count_tokens
+from ...shared.litellm.utils.completion import count_tokens, schema_instruction
+from ...shared.litellm.utils.payload import compact_json
 from ..model.constant import (
     CONTEXT_SAFETY_TOKENS,
     TOKEN_ESTIMATE_MARGIN,
     TRANSLATION_OUTPUT_EXPANSION,
 )
 from ..model.text_batch import TranslationBatch
-from .response import build_translation_response_format
+from .response import build_translation_response_format, serialize_translation_request
 
 
 def estimate_translation_batch(
     spans: dict[int, str], page_number: int, prompt: str, model: str
 ) -> TranslationBatch:
-    request = json.dumps({"page": page_number, "spans": spans}, ensure_ascii=False)
-    schema = json.dumps(build_translation_response_format(set(spans)))
-    response = json.dumps({"translations": spans}, ensure_ascii=False)
+    request = serialize_translation_request(page_number, spans)
+    response_format = build_translation_response_format(set(spans))
+    instruction = schema_instruction(model, response_format)
+    schema = "" if model.startswith("deepseek/") else compact_json(response_format)
+    response = compact_json({"translations": spans})
     # LiteLLM may use a fallback tokenizer, so keep headroom for model differences.
     return TranslationBatch(
         spans=spans,
         input_tokens=ceil(
-            count_tokens(model=model, text=prompt + request + schema)
+            count_tokens(model=model, text=prompt + request + instruction + schema)
             * TOKEN_ESTIMATE_MARGIN
         ),
         output_tokens=ceil(
@@ -63,26 +65,41 @@ def batch_page_spans(
             <= context_window_tokens - CONTEXT_SAFETY_TOKENS
         ) and (max_output_tokens is None or batch.output_tokens <= max_output_tokens)
 
+    entries = [(i, span.text) for i, span in enumerate(page.text) if span.text.strip()]
+    if not entries:
+        return []
+    if context_window_tokens is None and max_output_tokens is None:
+        return [estimate_translation_batch(dict(entries), page.page, prompt, model)]
+
     batches: list[TranslationBatch] = []
-    current: TranslationBatch | None = None
-    for index, span in enumerate(page.text):
-        if not span.text.strip():
-            continue
-        spans = {**(current.spans if current is not None else {}), index: span.text}
-        candidate = estimate_translation_batch(spans, page.page, prompt, model)
-        if fits(candidate):
-            current = candidate
-            continue
-        if current is not None:
-            batches.append(current)
-        current = estimate_translation_batch(
-            {index: span.text}, page.page, prompt, model
-        )
-        if not fits(current):
+    start = 0
+    while start < len(entries):
+        # Probe growing prefixes, then narrow the first over-budget interval.
+        # Each accepted batch has been measured with its exact IDs and schema.
+        remaining = len(entries) - start
+        size = 1
+        accepted: TranslationBatch | None = None
+        upper = remaining + 1
+        while True:
+            candidate = estimate_translation_batch(
+                dict(entries[start : start + size]), page.page, prompt, model
+            )
+            if fits(candidate):
+                accepted = candidate
+            else:
+                upper = size
+            lower = len(accepted.spans) if accepted else 0
+            if upper - lower <= 1:
+                break
+            if upper > remaining:
+                size = min(remaining, size * 2)
+            else:
+                size = (lower + upper) // 2
+        if accepted is None:
             raise ValueError(
-                f"Page {page.page} span {index} exceeds the translation token budget; "
+                f"Page {page.page} span {entries[start][0]} exceeds the translation token budget; "
                 "increase context_window_tokens or max_output_tokens"
             )
-    if current is not None:
-        batches.append(current)
+        batches.append(accepted)
+        start += len(accepted.spans)
     return batches

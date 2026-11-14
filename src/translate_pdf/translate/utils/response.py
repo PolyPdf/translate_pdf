@@ -1,6 +1,12 @@
 import json
 from typing import cast
 
+from ...shared.litellm.utils.payload import compact_json
+
+
+def serialize_translation_request(page_number: int, spans: dict[int, str]) -> str:
+    return compact_json({"page": page_number, "spans": spans})
+
 
 def build_translation_response_format(span_ids: set[int]) -> dict[str, object]:
     keys = [str(span_id) for span_id in sorted(span_ids)]
@@ -40,7 +46,7 @@ def parse_translations(content: str, expected_ids: set[int]) -> dict[int, str]:
     translations: dict[int, str] = {}
     for span_id in expected_ids:
         translation = values[str(span_id)]
-        if not isinstance(translation, str):
-            raise TypeError("Each translation must be a string")
+        if not isinstance(translation, str) or not translation.strip():
+            raise ValueError("Each translated span must contain text")
         translations[span_id] = translation
     return translations

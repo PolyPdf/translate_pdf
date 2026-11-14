@@ -9,6 +9,7 @@ from typing import cast
 
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.litellm.utils.completion import complete
+from ...shared.litellm.utils.payload import compact_json
 from ..model.constant import FONT_SELECTION_PROMPT
 from ..model.font_asset import FontAsset
 from ..model.font_recommendation import FontRecommendation
@@ -115,7 +116,7 @@ def _request_font_choices(
                 {"role": "system", "content": FONT_SELECTION_PROMPT},
                 {
                     "role": "user",
-                    "content": json.dumps(request_payload, ensure_ascii=False),
+                    "content": compact_json(request_payload),
                 },
             ],
             response_format={"type": "json_object"},

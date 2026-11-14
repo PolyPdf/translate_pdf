@@ -4,7 +4,11 @@ import json
 from ....shared.litellm.utils.completion import complete
 from ...model.translation_provider_config import TranslationProviderConfig
 from ...model.translation_response_error import TranslationResponseError
-from ...utils.response import build_translation_response_format, parse_translations
+from ...utils.response import (
+    build_translation_response_format,
+    parse_translations,
+    serialize_translation_request,
+)
 from ..translation_provider import TranslationProvider
 
 
@@ -56,10 +60,7 @@ class LiteLLMTranslationProvider(TranslationProvider):
                 {"role": "system", "content": prompt},
                 {
                     "role": "user",
-                    "content": json.dumps(
-                        {"page": page_number, "spans": spans},
-                        ensure_ascii=False,
-                    ),
+                    "content": serialize_translation_request(page_number, spans),
                 },
             ],
             response_format=build_translation_response_format(set(spans)),

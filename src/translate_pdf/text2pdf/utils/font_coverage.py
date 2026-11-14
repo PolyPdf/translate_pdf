@@ -1,5 +1,3 @@
-import pymupdf
-
 from ..model.font_asset import FontAsset
 from ..model.layout_placement import LayoutPlacement
 
@@ -16,7 +14,7 @@ def build_font_coverage(
     }
     supported: list[set[int]] = []
     for asset in fonts:
-        font = pymupdf.Font(fontfile=asset.path.as_posix())
+        font = asset.pdf_font
         supported.append(
             {codepoint for codepoint in codepoints if font.has_glyph(codepoint)}
         )

@@ -30,6 +30,12 @@ def describe_text2pdf_error(
         and origin.startswith("translate_pdf.")
     ):
         reason = str(error) or reason
+    elif origin == "litellm.litellm_core_utils.get_llm_provider_logic":
+        reason = (
+            "LiteLLM could not resolve the model provider; check the provider prefix "
+            "in the model setting, for example ollama_chat/gemma3:12b or "
+            "deepseek/deepseek-flash. See https://docs.litellm.ai/docs/providers"
+        )
     elif isinstance(error, OSError):
         reason = f"File operation failed (errno: {error.errno})"
     else:

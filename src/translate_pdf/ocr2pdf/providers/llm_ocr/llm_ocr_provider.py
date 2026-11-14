@@ -163,8 +163,9 @@ class LlmOcrProvider(OcrProvider):
         page_bounds: BoundingBox,
         page_number: int,
     ) -> list[TextMetadata]:
+        correction = ""
         for attempt in range(1, LLM_OCR_MAX_RESPONSE_ATTEMPTS + 1):
-            response = self._request_image(image_url, language, page_bounds)
+            response = self._request_image(image_url, language, page_bounds, correction)
             try:
                 return _parse_image_response(response, page_bounds)
             except LlmOcrResponseError as error:
@@ -176,6 +177,7 @@ class LlmOcrProvider(OcrProvider):
                         retryable=False,
                         fallbackable=error.retryable,
                     ) from error
+                correction = f"\nCorrect this validation issue: {error}"
                 logger.warning(
                     "LLM OCR response rejected page: %s model: %s attempt: %s/%s "
                     "reason: %s; retrying with the OCR schema",
@@ -192,6 +194,7 @@ class LlmOcrProvider(OcrProvider):
         image_url: str,
         language: str,
         page_bounds: BoundingBox,
+        correction: str,
     ) -> ModelResponse:
         # Construct every request from this page only, including retries.
         # Keep previous page images and responses out of the model's messages.
@@ -210,7 +213,7 @@ class LlmOcrProvider(OcrProvider):
                     "content": [
                         {
                             "type": "text",
-                            "text": request_prompt,
+                            "text": request_prompt + correction,
                         },
                         {
                             "type": "image_url",

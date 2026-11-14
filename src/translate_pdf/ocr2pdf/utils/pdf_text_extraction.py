@@ -9,7 +9,7 @@ import psycopg2
 
 from ...shared.database.model.cached_page import CachedPage
 from ...shared.database.utils.document_repository import (
-    begin_page_extraction,
+    begin_page_extractions,
     fail_page_extractions,
     get_pdf_page_count,
     load_cached_pages,
@@ -41,6 +41,8 @@ def _extract_serial_pages(
     ocr_provider: OcrProvider,
     page_numbers: Sequence[int],
 ) -> Generator[TimedPageResult]:
+    if not page_numbers:
+        return
     with closing(
         ocr_provider.extract_pages_for_numbers(input_path, ocr_config, page_numbers)
     ) as pages:
@@ -126,12 +128,9 @@ def process_pdf_text_extraction(
             for page_number in range(1, page_count + 1)
             if page_number not in cached_pages
         ]
-        for page_number in missing_page_numbers:
-            begin_page_extraction(
-                document_id,
-                page_number,
-                extraction_config_sha256,
-            )
+        begin_page_extractions(
+            document_id, missing_page_numbers, extraction_config_sha256
+        )
         logger.info(
             "PDF extraction cache reused_pages: %s missing_pages: %s total_pages: %s "
             "no_cache: %s",

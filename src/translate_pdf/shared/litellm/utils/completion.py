@@ -1,10 +1,22 @@
-import json
-
 import litellm
 from litellm.types.llms.openai import AllMessageValues
 
 from ..model.completion_options import CompletionOptions
 from ..model.llm_config import LlmConfig
+from .payload import compact_json
+
+
+def schema_instruction(model: str, response_format: dict[str, object]) -> str:
+    if response_format.get("type") != "json_schema":
+        return ""
+    if model.startswith(("ollama/", "ollama_chat/")):
+        return ""
+    if not model.startswith("deepseek/") and litellm.supports_response_schema(model):
+        return ""
+    # JSON-mode models and unrecognized custom endpoints may only see messages.
+    return "Return JSON matching this schema:\n" + compact_json(
+        response_format["json_schema"]
+    )
 
 
 def complete(
@@ -15,15 +27,9 @@ def complete(
     disable_thinking: bool = False,
 ) -> litellm.ModelResponse:
     """Make a stateless request, leaving omitted token limits to the provider."""
-    if response_format.get("type") == "json_schema":
-        messages = [
-            *messages,
-            {
-                "role": "user",
-                "content": "Return JSON matching this schema:\n"
-                + json.dumps(response_format["json_schema"], ensure_ascii=False),
-            },
-        ]
+    instruction = schema_instruction(config.model, response_format)
+    if instruction:
+        messages = [*messages, {"role": "user", "content": instruction}]
     options: CompletionOptions = {}
     if config.max_output_tokens is not None:
         options["max_tokens"] = config.max_output_tokens

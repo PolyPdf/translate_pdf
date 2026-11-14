@@ -70,10 +70,8 @@ def render_translated_pdf(
     if ocr_pages.keys() != translated_pages.keys():
         raise ValueError("OCR and translation page sets do not match")
 
-    font_assets = load_font_assets(config.fonts_directory)
+    font_assets: tuple[FontAsset, ...] | None = None
     font_assets_by_family: dict[str, FontAsset] = {}
-    for asset in font_assets:
-        font_assets_by_family.setdefault(asset.family.casefold(), asset)
     font_llm_config = resolve_font_llm_config(config, translation_config)
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
@@ -98,6 +96,44 @@ def render_translated_pdf(
                     raise ValueError(
                         f"OCR and translation span counts differ on page {page_number}"
                     )
+                for span_index, (source, translated) in enumerate(
+                    zip(ocr_page.text, translated_page.text, strict=True)
+                ):
+                    if source.text != translated.translation.source_text:
+                        raise ValueError(
+                            f"OCR and translation source text differs on page "
+                            f"{page_number}, span {span_index}"
+                        )
+                if (
+                    config.font_family is None
+                    and config.font_size is None
+                    and config.preserve_style
+                    and all(
+                        source.text == translated.translation.translation
+                        for source, translated in zip(
+                            ocr_page.text, translated_page.text, strict=True
+                        )
+                    )
+                ):
+                    if on_page_plan is not None:
+                        phase = "persist page plan"
+                        on_page_plan(
+                            page_number,
+                            {
+                                "mode": "unchanged",
+                                "llm": active_llm.public_settings,
+                                "document_type": document_type.value,
+                            },
+                        )
+                    logger.info(
+                        "Text-to-PDF page preserved page: %s reason: unchanged translation",
+                        page_number,
+                    )
+                    continue
+                if font_assets is None:
+                    font_assets = load_font_assets(config.fonts_directory)
+                    for asset in font_assets:
+                        font_assets_by_family.setdefault(asset.family.casefold(), asset)
                 if document_type.uses_visual_layout:
                     visual_llm = (
                         config.layout
@@ -207,6 +243,14 @@ def _render_page(
                 font_assets_by_family,
             )
             font_cache[cache_key] = font
+        font = _ensure_font_coverage(
+            page,
+            font,
+            line.translated_text,
+            line_index,
+            font_assets_by_family,
+            font_cache,
+        )
         prepared_line = _prepare_line(
             page,
             line,
@@ -267,6 +311,86 @@ def _default_asset_family(font_assets_by_family: dict[str, FontAsset]) -> str:
     return next(
         (asset.family for asset in font_assets_by_family.values()),
         "",
+    )
+
+
+def _required_codepoints(text: str) -> set[int]:
+    return {
+        ord(character)
+        for line in text.splitlines()
+        for character in line.expandtabs(1)
+    }
+
+
+def _supports_text(font: ResolvedFont, text: str) -> bool:
+    # Base14 textbox insertion encodes one byte per character even when the
+    # font's Unicode metrics report additional glyphs.
+    if font.resource_name in pymupdf.Base14_fontdict and any(
+        ord(character) > 255 for character in text
+    ):
+        return False
+    return all(
+        font.metrics.has_glyph(codepoint) for codepoint in _required_codepoints(text)
+    )
+
+
+def _ensure_font_coverage(
+    page: pymupdf.Page,
+    font: ResolvedFont,
+    text: str,
+    line_index: int,
+    font_assets_by_family: dict[str, FontAsset],
+    font_cache: dict[str, ResolvedFont],
+) -> ResolvedFont:
+    if _supports_text(font, text):
+        return font
+    default_family = _default_asset_family(font_assets_by_family)
+    assets = sorted(
+        font_assets_by_family.values(),
+        key=lambda asset: asset.family != default_family,
+    )
+    codepoints = _required_codepoints(text)
+    for asset in assets:
+        try:
+            if not all(asset.pdf_font.has_glyph(codepoint) for codepoint in codepoints):
+                continue
+            key = asset.family.casefold()
+            replacement = font_cache.get(key)
+            if replacement is None or not _supports_text(replacement, text):
+                replacement = _insert_font_file(
+                    page, asset.path, line_index, asset.metrics, asset.pdf_font
+                )
+                font_cache[key] = replacement
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "Could not load covering font family %s (%s)",
+                asset.family,
+                type(error).__name__,
+            )
+            continue
+        logger.warning(
+            "Font glyph fallback page: %s line: %s font_resource: %s family: %s",
+            page.number + 1,
+            line_index,
+            font.resource_name,
+            asset.family,
+        )
+        return replacement
+    replacement = font_cache.get("japan")
+    if replacement is None:
+        replacement = ResolvedFont("japan", pymupdf.Font(fontname="japan"))
+        font_cache["japan"] = replacement
+    if _supports_text(replacement, text):
+        logger.warning(
+            "Font glyph fallback page: %s line: %s font_resource: %s family: japan",
+            page.number + 1,
+            line_index,
+            font.resource_name,
+        )
+        return replacement
+    raise ValueError(
+        f"No available font supports translated line {line_index} on page "
+        f"{page.number + 1}; add a font covering its characters to text2pdf.fonts_directory"
     )
 
 
@@ -583,6 +707,7 @@ def _resolve_font(
                     asset.path,
                     span_index,
                     asset.metrics,
+                    asset.pdf_font,
                 )
             except Exception as error:  # noqa: BLE001
                 logger.warning(
@@ -629,6 +754,7 @@ def _resolve_font(
                 fallback_asset.path,
                 span_index,
                 fallback_asset.metrics,
+                fallback_asset.pdf_font,
             )
         except Exception as error:  # noqa: BLE001
             logger.warning(
@@ -649,6 +775,7 @@ def _insert_font_file(
     font_path: Path,
     span_index: int,
     pillow_metrics: ImageFont.FreeTypeFont | None = None,
+    pdf_metrics: pymupdf.Font | None = None,
 ) -> ResolvedFont:
     if pillow_metrics is None:
         pillow_metrics = ImageFont.truetype(font_path.as_posix(), size=1000)
@@ -656,7 +783,11 @@ def _insert_font_file(
     page.insert_font(fontname=resource_name, fontfile=font_path.as_posix())
     return ResolvedFont(
         resource_name,
-        pymupdf.Font(fontfile=font_path.as_posix()),
+        (
+            pdf_metrics
+            if pdf_metrics is not None
+            else pymupdf.Font(fontfile=font_path.as_posix())
+        ),
         pillow_metrics,
     )
 
