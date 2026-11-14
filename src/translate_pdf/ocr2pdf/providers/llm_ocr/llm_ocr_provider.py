@@ -23,6 +23,7 @@ from ...utils.llm_ocr_response import (
 )
 from ...utils.pdf_runtime import pdf_runtime
 from ..ocr_provider import OcrProvider
+from ..rapidocr.rapidocr_provider import RapidOCRProvider
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +87,48 @@ class LlmOcrProvider(OcrProvider):
         ocr_config: OCRConfig,
     ) -> OcrResult:
         image_url, bounding_box = self._render_page_image(page, ocr_config)
-        metadata = self._read_image(
-            image_url,
-            ocr_config.ocr_language.value,
-            bounding_box,
-            page_number,
-        )
+        try:
+            metadata = self._read_image(
+                image_url,
+                ocr_config.ocr_language.value,
+                bounding_box,
+                page_number,
+            )
+        except LlmOcrResponseError as error:
+            if not error.fallbackable:
+                raise
+            logger.warning(
+                "LLM OCR response fallback page: %s model: %s provider: rapidocr "
+                "reason: %s",
+                page_number,
+                self._config.model,
+                error,
+            )
+            try:
+                fallback = RapidOCRProvider().extract_page(page, ocr_config)
+            except Exception as fallback_error:  # noqa: BLE001
+                raise LlmOcrResponseError(
+                    "LLM OCR response was invalid and RapidOCR fallback failed "
+                    f"error_type: {type(fallback_error).__name__}",
+                    retryable=False,
+                ) from error
+            if not fallback.metadata:
+                raise LlmOcrResponseError(
+                    "LLM OCR response was invalid and RapidOCR fallback returned no text",
+                    retryable=False,
+                ) from error
+            logger.info(
+                "OCR fallback completed page: %s provider: rapidocr spans: %s",
+                page_number,
+                len(fallback.metadata),
+            )
+            return OcrResult(
+                page_number=page_number,
+                text=fallback.text,
+                metadata=fallback.metadata,
+                ocr_attempted=fallback.ocr_attempted,
+                native_fallback=fallback.native_fallback,
+            )
         return OcrResult(
             page_number=page_number,
             text=_build_page_text(metadata),
@@ -137,6 +174,7 @@ class LlmOcrProvider(OcrProvider):
                         f"attempt: {attempt}/{LLM_OCR_MAX_RESPONSE_ATTEMPTS} "
                         f"reason: {error}",
                         retryable=False,
+                        fallbackable=error.retryable,
                     ) from error
                 logger.warning(
                     "LLM OCR response rejected page: %s model: %s attempt: %s/%s "

@@ -4,6 +4,18 @@
 
 - Never modify the README unless asked
 
+## Persistence and artifacts
+
+- Artifacts are write-only outputs for users. Never read an artifact to recover
+  state, continue processing, populate a cache, or pass data to another step.
+- Persist all reusable processing data in PostgreSQL, including OCR results,
+  translations, LLM layout/font decisions, run settings, and cache metadata.
+- Persist generated PDF bytes in PostgreSQL before reusing them. Cached PDFs on
+  disk are write-only exports, not a source of truth; recreate them from the database.
+- Pass newly generated data in memory and persist it directly, without reading
+  it back from an output file. Original input documents, configuration, and font
+  assets may be read normally.
+
 ## Python
 
 - Use Python 3.14 and the `src/` layout.

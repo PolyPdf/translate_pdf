@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import asdict
 from io import BytesIO
 from itertools import pairwise
 from math import isfinite
@@ -17,6 +19,7 @@ from ...ocr2pdf.model.metadata import (
     Ocr2PdfMetadata,
     PageMetadata,
 )
+from ...shared.document.model.document_type import DocumentType
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...translate.model.metadata import (
     TranslatedPageMetadata,
@@ -28,12 +31,15 @@ from ..model.font_asset import FontAsset
 from ..model.font_recommendation import FontRecommendation
 from ..model.line_span import LineSpan
 from ..model.prepared_line import PreparedLine
+from ..model.rendered_pdf import RenderedPdf
 from ..model.resolved_font import ResolvedFont
 from ..model.text2pdf_config import Text2PdfConfig
 from ..model.text_line import TextLine
 from ..model.vertical_bounds import VerticalBounds
+from .error_details import describe_text2pdf_error
 from .font_assets import load_font_assets
 from .font_evaluator import evaluate_page_fonts, resolve_font_llm_config
+from .visual_lettering import render_visual_page
 
 logger = logging.getLogger(__name__)
 PDF_POINTS_PER_REM = 12.0
@@ -47,7 +53,11 @@ def render_translated_pdf(
     translation_metadata: TranslationMetadata,
     config: Text2PdfConfig,
     translation_config: TranslationProviderConfig | None = None,
-) -> None:
+    *,
+    document_type: DocumentType = DocumentType.DEFAULT,
+    layout_config: LlmConfig | None = None,
+    on_page_plan: Callable[[int, dict[str, object]], None] | None = None,
+) -> RenderedPdf:
     if not ocr_metadata.success:
         raise ValueError("OCR step did not complete successfully")
     if not translation_metadata.success:
@@ -67,9 +77,18 @@ def render_translated_pdf(
     font_llm_config = resolve_font_llm_config(config, translation_config)
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    current_page: int | None = None
+    active_llm = (
+        config.layout or config.llm or layout_config or translation_config
+        if document_type.uses_visual_layout
+        else font_llm_config
+    )
+    phase = "open source PDF"
     try:
         with pymupdf.open(source_pdf) as document:
             for page_number, translated_page in translated_pages.items():
+                current_page = page_number
+                phase = "render page"
                 page_index = page_number - 1
                 if not 0 <= page_index < document.page_count:
                     raise ValueError(f"Page number is outside the PDF: {page_number}")
@@ -79,7 +98,29 @@ def render_translated_pdf(
                     raise ValueError(
                         f"OCR and translation span counts differ on page {page_number}"
                     )
-                _render_page(
+                if document_type.uses_visual_layout:
+                    visual_llm = (
+                        config.layout
+                        or config.llm
+                        or layout_config
+                        or translation_config
+                    )
+                    plan = render_visual_page(
+                        page,
+                        ocr_page,
+                        translated_page,
+                        config,
+                        font_assets,
+                        document_type,
+                        visual_llm,
+                    )
+                    plan["llm"] = visual_llm.public_settings
+                    plan["document_type"] = document_type.value
+                    if on_page_plan is not None:
+                        phase = "persist page plan"
+                        on_page_plan(page_number, plan)
+                    continue
+                plan = _render_page(
                     document,
                     page,
                     ocr_page,
@@ -89,10 +130,34 @@ def render_translated_pdf(
                     font_assets_by_family,
                     font_llm_config,
                 )
-            document.save(output_pdf, garbage=4, deflate=True)
-    except Exception:
-        output_pdf.unlink(missing_ok=True)
-        raise
+                plan["llm"] = font_llm_config.public_settings
+                plan["document_type"] = document_type.value
+                if on_page_plan is not None:
+                    phase = "persist page plan"
+                    on_page_plan(page_number, plan)
+            current_page = None
+            phase = "serialize PDF"
+            result = RenderedPdf(
+                content=document.tobytes(garbage=4, deflate=True),
+                page_count=document.page_count,
+            )
+            phase = "write PDF export"
+            output_pdf.write_bytes(result.content)
+            return result
+    except Exception as error:
+        failure = describe_text2pdf_error(
+            error, phase=phase, page=current_page, model=active_llm.model
+        )
+        try:
+            output_pdf.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            logger.warning(
+                "Could not remove incomplete PDF error_type: %s",
+                type(cleanup_error).__name__,
+            )
+        if failure is error:
+            raise
+        raise failure from error
 
 
 def _render_page(
@@ -104,10 +169,10 @@ def _render_page(
     font_assets: tuple[FontAsset, ...],
     font_assets_by_family: dict[str, FontAsset],
     font_llm_config: LlmConfig,
-) -> None:
+) -> dict[str, object]:
     lines = _build_text_lines(ocr_page, translated_page)
     if not lines:
-        return
+        return {"lines": [], "recommendations": {}}
     padding = config.box_padding_rem * PDF_POINTS_PER_REM
     page_bounds = page.rect
     vertical_bounds = _resolve_vertical_bounds(lines, page_bounds, padding)
@@ -177,6 +242,21 @@ def _render_page(
             prepared_line.font_size,
             _rgb(config.text_color),
         )
+    return {
+        "recommendations": {
+            str(index): asdict(recommendation)
+            for index, recommendation in recommendations.items()
+        },
+        "lines": [
+            {
+                "box": [line.box.x0, line.box.y0, line.box.x1, line.box.y1],
+                "text": line.text,
+                "font_resource": line.font.resource_name,
+                "font_size": line.font_size,
+            }
+            for line in prepared
+        ],
+    }
 
 
 def _default_asset_family(font_assets_by_family: dict[str, FontAsset]) -> str:

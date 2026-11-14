@@ -14,6 +14,7 @@ from ....ocr2pdf.model.ocr_provider_type import OcrProviderType
 from ....text2pdf.model.text2pdf_config import Text2PdfConfig
 from ....translate.model.translation_provider_config import TranslationProviderConfig
 from ....translate.model.translation_provider_type import TranslationProviderType
+from ...document.model.document_type import DocumentType
 from ...litellm.model.constant import LLM_CONFIG_KEYS
 from ...litellm.model.llm_config import LlmConfig
 from ...litellm.utils.api_key import resolve_api_key
@@ -77,6 +78,7 @@ def _parse_app_config(
             "translation",
             "text2pdf",
             "API_KEY_LLM",
+            "document_type",
         },
         "root",
     )
@@ -88,6 +90,9 @@ def _parse_app_config(
         raise ValueError(f"version must be {APP_CONFIG_VERSION}")
     no_cache = _read_boolean(root.get("no_cache", defaults.no_cache), "no_cache")
     api_key_llm = resolve_api_key(root.get("API_KEY_LLM"), "API_KEY_LLM")
+    document_type = _read_enum(
+        DocumentType, root.get("document_type", defaults.document_type), "document_type"
+    )
 
     document = _as_mapping(root.get("document", {}), "document")
     _reject_unknown_keys(document, {"name"}, "document")
@@ -116,6 +121,7 @@ def _parse_app_config(
         defaults,
         base_directory,
         translation_config,
+        ocr_config.llm_ocr.model,
         api_key_llm,
     )
 
@@ -132,6 +138,7 @@ def _parse_app_config(
         source_language=source_language,
         target_language=target_language,
         api_key_llm=api_key_llm,
+        document_type=document_type,
     )
 
 
@@ -140,6 +147,7 @@ def _parse_text2pdf(
     defaults: AppConfig,
     base_directory: Path,
     translation_config: TranslationProviderConfig,
+    layout_model: str,
     api_key_llm: str | None,
 ) -> Text2PdfConfig:
     text2pdf = _as_mapping(raw_text2pdf, "text2pdf")
@@ -156,10 +164,23 @@ def _parse_text2pdf(
             "font_selection_api_base",
             "fonts_directory",
             "font_selection",
+            "layout",
+            "preserve_style",
+            "llm",
         },
         "text2pdf",
     )
     config = defaults.text2pdf
+    # Null style overrides inherit defaults; visual preservation still selects
+    # source colors from the page image when preserve_style is enabled.
+    for name, default in {
+        "background_color": config.background_color,
+        "background_opacity": config.background_opacity,
+        "text_color": config.text_color,
+        "box_padding_rem": config.box_padding_rem,
+    }.items():
+        if text2pdf.get(name) is None:
+            text2pdf[name] = default
     font_selection = (
         _parse_llm_config(
             text2pdf["font_selection"],
@@ -172,6 +193,30 @@ def _parse_text2pdf(
     )
     try:
         return Text2PdfConfig(
+            llm=(
+                _parse_llm_config(
+                    text2pdf["llm"],
+                    LlmConfig(model=layout_model),
+                    "text2pdf.llm",
+                    api_key_llm,
+                )
+                if text2pdf.get("llm") is not None
+                else None
+            ),
+            layout=(
+                _parse_llm_config(
+                    text2pdf["layout"],
+                    LlmConfig(model=layout_model),
+                    "text2pdf.layout",
+                    api_key_llm,
+                )
+                if text2pdf.get("layout") is not None
+                else None
+            ),
+            preserve_style=_read_boolean(
+                text2pdf.get("preserve_style", config.preserve_style),
+                "text2pdf.preserve_style",
+            ),
             font_selection=font_selection,
             background_color=_read_color(
                 text2pdf.get("background_color", config.background_color),

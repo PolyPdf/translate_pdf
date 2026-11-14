@@ -1,5 +1,8 @@
 version: 1
 no_cache: false
+# Available: default, book, comic, manga, manhwa.
+# comic/manga/manhwa use the page image and translations for LLM lettering.
+document_type: default
 # Optional shared key. Prefer a reference such as ${API_KEY_LLM} to a .env value.
 # Each step can supply its own API_KEY_LLM when using different providers.
 API_KEY_LLM: null
@@ -60,16 +63,42 @@ translation:
   target_language: spa
 
 text2pdf:
+  # Shared LLM for this step (font choices and visual placement). A visual
+  # document_type requires image input support. Limits default to the provider's.
+  # null preserves the translation/OCR model defaults for the respective modes.
+  # If a local vision model cannot produce a valid layout, visual lettering falls
+  # back to OCR boxes and the best installed glyph-compatible font.
+  llm:
+    model: deepseek/deepseek-flash
+    API_KEY_LLM: ${API_KEY_LLM}
+    api_base: null
+    context_window_tokens: null
+    max_output_tokens: null
+  # In visual lettering mode, preserve source colors, emphasis, and alignment.
+  # false applies background_color and text_color instead; font and size overrides
+  # are always respected. Original lettering is cleared with solid-color fills.
+  preserve_style: true
+  # If lettering does not fit, try reduced padding/font size, then OCR bounds.
+  # If it still cannot fit readably, preserve the source and add a PDF note with
+  # the full translation. Fallback decisions are logged and persisted per page.
+  # Optional visual-only override; null uses llm above, then the OCR model/key.
+  # layout:
+  #   model: deepseek/deepseek-flash
+  #   API_KEY_LLM: ${API_KEY_LLM}
+  #   context_window_tokens: null
+  #   max_output_tokens: null
+  layout: null
+  # null style values inherit app defaults; visual preserve_style uses source colors.
   background_color: "#000000"
   background_opacity: 0.95
   text_color: "#f2f2f2"
   font_family: null
   font_size: null
   box_padding_rem: 0.3
-  # null uses the translation model; set a smaller model here to override it.
+  # Legacy font-only overrides. Prefer llm above to configure the whole step.
   font_selection_model: null
   font_selection_api_base: null
-  # null reuses the translation LLM settings. Set a separate model and key with:
+  # null uses llm above, then the translation settings. Set a font-only model with:
   # font_selection:
   #   model: anthropic/claude-sonnet-5-5
   #   API_KEY_LLM: ${ANTHROPIC_API_KEY}
@@ -99,3 +128,9 @@ text2pdf:
 # .env is loaded beside this config file; existing environment values take precedence.
 # Keep credentials in .env and use ${VARIABLE} references in API_KEY_LLM fields.
 # If API_KEY_LLM is null, LiteLLM reads the provider's standard key variable.
+# PostgreSQL stores the PDF bytes, cache identity, settings, and page decisions.
+# Cache exports live in documents/text2pdf_cache beside paths.output.
+# Artifacts and PDF cache exports are write-only; they are never read for reuse.
+# Completed PDFs are reused only when the source, document type, LLM/rendering
+# settings, prompts, and font assets match. no_cache: true forces every step and
+# refreshes the completed-PDF cache after a successful run.

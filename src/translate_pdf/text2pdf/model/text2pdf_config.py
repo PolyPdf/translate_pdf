@@ -18,8 +18,17 @@ class Text2PdfConfig:
     font_selection_api_base: str | None = None
     fonts_directory: Path = Path("fonts")
     font_selection: LlmConfig | None = None
+    layout: LlmConfig | None = None
+    preserve_style: bool = True
+    llm: LlmConfig | None = None
 
     def __post_init__(self) -> None:
+        if self.llm is not None and not isinstance(self.llm, LlmConfig):
+            raise TypeError("llm must be an LlmConfig instance or null")
+        if self.layout is not None and not isinstance(self.layout, LlmConfig):
+            raise TypeError("layout must be an LlmConfig instance or null")
+        if not isinstance(self.preserve_style, bool):
+            raise TypeError("preserve_style must be a boolean")
         if self.font_selection is not None and not isinstance(
             self.font_selection, LlmConfig
         ):

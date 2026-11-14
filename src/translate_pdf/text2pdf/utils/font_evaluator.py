@@ -25,6 +25,8 @@ def resolve_font_llm_config(
 ) -> LlmConfig:
     if config.font_selection is not None:
         return config.font_selection
+    if config.llm is not None:
+        return config.llm
     if (
         config.font_selection_model is None
         or config.font_selection_model == translation_config.model

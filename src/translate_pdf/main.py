@@ -16,7 +16,16 @@ from translate_pdf.shared.config.model.constant import (
 from translate_pdf.shared.config.utils.app_config import load_app_config
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
+from translate_pdf.text2pdf.model.rendered_pdf import RenderedPdf
+from translate_pdf.text2pdf.model.text2pdf_error import Text2PdfError
 from translate_pdf.text2pdf.text2pdf import run_text2pdf_step
+from translate_pdf.text2pdf.utils.final_pdf_cache import (
+    build_final_pdf_cache_key,
+    build_final_pdf_cache_settings,
+    find_cached_final_pdf,
+    hash_final_pdf_cache_settings,
+    store_final_pdf,
+)
 from translate_pdf.translate.model.metadata import TranslationMetadata
 from translate_pdf.translate.model.translation_request_error import (
     TranslationRequestError,
@@ -28,7 +37,7 @@ from translate_pdf.translate.providers.translation_provider_factory import (
 # Translation step
 from translate_pdf.translate.translate import run_translate_step
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("translate_pdf.main")
 
 
 def main() -> int:
@@ -46,6 +55,26 @@ def main() -> int:
         ),
         output_path=app_config.output_directory,
     )
+
+    try:
+        final_cache_key = build_final_pdf_cache_key(
+            file_context.input_file_path, app_config
+        )
+        if not app_config.no_cache:
+            cached_pdf = find_cached_final_pdf(
+                app_config.output_directory, final_cache_key
+            )
+            if cached_pdf is not None:
+                logger.info(
+                    "Final PDF cache reused artifact: %s; OCR, translation and rendering skipped",
+                    cached_pdf.as_posix(),
+                )
+                return 0
+    except (OSError, TypeError, ValueError, psycopg2.Error) as error:
+        logger.error(
+            "Could not prepare final PDF cache error_type: %s", type(error).__name__
+        )
+        return 1
 
     # OCR Step
     ocr_config = app_config.ocr
@@ -115,11 +144,36 @@ def main() -> int:
         len(translation_step.data),
     )
 
+    def persist_rendered_pdf(rendered: RenderedPdf) -> None:
+        try:
+            settings = build_final_pdf_cache_settings(
+                file_context.input_file_path, app_config
+            )
+            if hash_final_pdf_cache_settings(settings) != final_cache_key:
+                logger.warning(
+                    "Final PDF cache not stored because input or font assets changed during the run"
+                )
+                return
+            store_final_pdf(
+                app_config.output_directory,
+                final_cache_key,
+                ocr_step.run_id,
+                rendered,
+                settings,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError, psycopg2.Error) as error:
+            logger.warning(
+                "Completed PDF could not be cached error_type: %s", type(error).__name__
+            )
+
     try:
         text2pdf_path = run_text2pdf_step(
             ocr_step.run_id,
             app_config.text2pdf,
             app_config.translation,
+            document_type=app_config.document_type,
+            layout_config=app_config.ocr.llm_ocr,
+            on_rendered_pdf=persist_rendered_pdf,
         )
     except psycopg2.OperationalError as error:
         logger.error(
@@ -129,10 +183,15 @@ def main() -> int:
         )
         return 1
     except Exception as error:  # noqa: BLE001
-        logger.error(
-            "Text-to-PDF step failed (%s). See run.json for details.",
-            type(error).__name__,
-        )
+        if isinstance(error, Text2PdfError):
+            logger.error(
+                "Text-to-PDF step failed: %s. See run.json for details.", error
+            )
+        else:
+            logger.error(
+                "Text-to-PDF step failed (%s). See run.json for details.",
+                type(error).__name__,
+            )
         return 1
 
     logger.info("Text-to-PDF artifact written: %s", text2pdf_path)
