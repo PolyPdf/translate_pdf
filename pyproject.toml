@@ -15,6 +15,7 @@ dependencies = [
     "pyyaml>=6.0.2",
     "python-dotenv>=1.2.4",
     "rapidocr>=3.9.1",
+    "pillow>=13.0.0",
 ]
 
 [project.scripts]
@@ -23,6 +24,9 @@ translate-pdf = "translate_pdf.main:main"
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend.data]
+purelib = "fonts"
 
 [dependency-groups]
 dev = [

@@ -14,14 +14,14 @@ class TranslationProvider(ABC):
 
     @property
     @abstractmethod
-    def context_window_tokens(self) -> int:
+    def context_window_tokens(self) -> int | None:
         raise NotImplementedError(
             "Translation providers must implement context_window_tokens"
         )
 
     @property
     @abstractmethod
-    def max_output_tokens(self) -> int:
+    def max_output_tokens(self) -> int | None:
         raise NotImplementedError(
             "Translation providers must implement max_output_tokens"
         )
@@ -29,9 +29,7 @@ class TranslationProvider(ABC):
     @property
     @abstractmethod
     def cache_identity(self) -> bytes:
-        raise NotImplementedError(
-            "Translation providers must implement cache_identity"
-        )
+        raise NotImplementedError("Translation providers must implement cache_identity")
 
     @abstractmethod
     def translate_batch(

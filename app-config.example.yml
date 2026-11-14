@@ -1,5 +1,8 @@
 version: 1
 no_cache: false
+# Optional shared key. Prefer a reference such as ${API_KEY_LLM} to a .env value.
+# Each step can supply its own API_KEY_LLM when using different providers.
+API_KEY_LLM: null
 
 document:
   name: MULTIPLE_PAGE_SCANNED
@@ -17,15 +20,35 @@ ocr:
   minimum_extracted_text_length: 3
   minimum_drawing_count_for_ocr: 100
   minimum_image_coverage_for_ocr: 0.5
+  # Select `llm_ocr` above to have a vision LLM read rendered page images.
+  llm_ocr:
+    # This model must support image input. `gemma4:12b` is the default example.
+    model: ollama_chat/gemma4:12b
+    # Other image-capable model examples:
+    # model: deepseek/deepseek-flash
+    # model: openai/gpt-4.1
+    # model: anthropic/claude-sonnet-5-5
+    # API_KEY_LLM: ${API_KEY_LLM}
+    # Or reference ${OPENAI_API_KEY}, ${ANTHROPIC_API_KEY}, ${DEEPSEEK_API_KEY}.
+    # null lets LiteLLM use the provider's standard environment variable.
+    API_KEY_LLM: ${API_KEY_LLM}
+    # api_base: http://localhost:11434
+    # Omit these limits or use null to inherit the provider defaults.
+    max_output_tokens: null
+    # Each request contains one page image and no previous-page history.
+    # This is the capacity per page, not a budget for the whole book.
+    context_window_tokens: null
 
 translation:
   provider: litellm
   model: ollama_chat/translategemma:12b
+  # The same DeepSeek, OpenAI, and Anthropic model prefixes are supported here.
+  API_KEY_LLM: null
 #  api_base: http://localhost:11434
   # Omit api_base to use provider defaults. Ollama uses http://localhost:11434.
   # Set this only when overriding the endpoint, for example: http://localhost:11434
-  context_window_tokens: 8192
-  max_output_tokens: 2048
+  context_window_tokens: null
+  max_output_tokens: null
   # Default registered target languages:
   # - eng (English)
   # - jpn (Japanese)
@@ -35,6 +58,25 @@ translation:
   # with at most 35 characters.
   source_language: jpn
   target_language: spa
+
+text2pdf:
+  background_color: "#000000"
+  background_opacity: 0.95
+  text_color: "#f2f2f2"
+  font_family: null
+  font_size: null
+  box_padding_rem: 0.3
+  # null uses the translation model; set a smaller model here to override it.
+  font_selection_model: null
+  font_selection_api_base: null
+  # null reuses the translation LLM settings. Set a separate model and key with:
+  # font_selection:
+  #   model: anthropic/claude-sonnet-5-5
+  #   API_KEY_LLM: ${ANTHROPIC_API_KEY}
+  #   context_window_tokens: null
+  #   max_output_tokens: null
+  font_selection: null
+  fonts_directory: fonts
 
 # Optional directories. Relative paths are resolved from this config file.
 # paths:
@@ -54,5 +96,6 @@ translation:
 #   connection_retries: 3
 #   connection_retry_delay_seconds: 1
 #
-# Provider credentials stay out of this file. LiteLLM reads provider keys from
-# the relevant environment variables when using hosted models.
+# .env is loaded beside this config file; existing environment values take precedence.
+# Keep credentials in .env and use ${VARIABLE} references in API_KEY_LLM fields.
+# If API_KEY_LLM is null, LiteLLM reads the provider's standard key variable.

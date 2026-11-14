@@ -18,6 +18,7 @@ from ...shared.database.utils.document_repository import (
 from ...shared.model.extraction_quality import ExtractionQuality
 from ...shared.model.page_extraction_method import PageExtractionMethod
 from ..model.constant import PAGE_BATCH_SIZE
+from ..model.llm_ocr_response_error import LlmOcrResponseError
 from ..model.metadata import Ocr2PdfMetadata, PageMetadata
 from ..model.ocr_config import OCRConfig
 from ..model.page_batch_result import TimedPageResult
@@ -212,8 +213,13 @@ def process_pdf_text_extraction(
             raise RuntimeError("OCR extraction did not produce all PDF pages")
         _write_available_pages(output_file, page_content_by_number)
     except Exception as error:
+        error_detail = (
+            str(error)
+            if isinstance(error, LlmOcrResponseError)
+            else type(error).__name__
+        )
         try:
-            fail_page_extractions(document_id, type(error).__name__)
+            fail_page_extractions(document_id, error_detail)
         except psycopg2.Error as persistence_error:
             logger.error(
                 "Failed to store OCR page failure error_type: %s",
@@ -239,7 +245,7 @@ def process_pdf_text_extraction(
             need_ocr=ocr_attempted,
             success=False,
             status="ERROR",
-            error_list=[type(error).__name__],
+            error_list=[error_detail],
         )
         raise
     else:

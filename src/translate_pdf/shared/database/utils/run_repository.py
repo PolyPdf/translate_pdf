@@ -34,6 +34,23 @@ def get_processing_run_path(run_id: int) -> Path:
         return Path(str(row[0]))
 
 
+def get_processing_run_document_path(run_id: int) -> Path:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT documents.file_path
+            FROM processing_runs
+            JOIN documents ON documents.id = processing_runs.document_id
+            WHERE processing_runs.id = %s
+            """,
+            (run_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError(f"Processing run document is not registered: {run_id}")
+        return Path(str(row[0]))
+
+
 def save_processing_run_step(
     run_id: int,
     step: str,

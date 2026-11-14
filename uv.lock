@@ -1557,6 +1557,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "litellm" },
+    { name = "pillow" },
     { name = "psycopg2" },
     { name = "pymupdf" },
     { name = "pymupdf4llm" },
@@ -1575,6 +1576,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "litellm", specifier = "==1.109.0" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "psycopg2", specifier = ">=2.9.13" },
     { name = "pymupdf", specifier = ">=2.0" },
     { name = "pymupdf4llm", specifier = "==2.1" },

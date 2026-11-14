@@ -33,11 +33,13 @@ def get_pdf_page_count(file_path: Path) -> int:
 
 
 def hash_ocr_configuration(provider_name: str, ocr_config: OCRConfig) -> bytes:
+    config_payload = asdict(ocr_config)
+    config_payload["llm_ocr"] = ocr_config.llm_ocr.public_settings
     payload = json.dumps(
         {
             "cacheVersion": OCR_CACHE_VERSION,
             "provider": provider_name,
-            "config": asdict(ocr_config),
+            "config": config_payload,
         },
         ensure_ascii=True,
         sort_keys=True,

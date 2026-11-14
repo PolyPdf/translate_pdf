@@ -26,9 +26,6 @@ from ..shared.model.processing_status import ProcessingStatus
 from ..shared.model.translation import TranslationSpan
 from .model.constant import (
     CONTEXT_SAFETY_TOKENS,
-    DEFAULT_CONTEXT_WINDOW_TOKENS,
-    DEFAULT_MAX_OUTPUT_TOKENS,
-    DEFAULT_TRANSLATION_API_BASE,
     DEFAULT_TRANSLATION_MODEL,
     TRANSLATION_PROMPT,
     TRANSLATION_PROMPT_VERSION,
@@ -356,9 +353,9 @@ def run_translate_step(
     *,
     provider: TranslationProvider | None = None,
     model: str = DEFAULT_TRANSLATION_MODEL,
-    api_base: str = DEFAULT_TRANSLATION_API_BASE,
-    context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
-    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+    api_base: str | None = None,
+    context_window_tokens: int | None = None,
+    max_output_tokens: int | None = None,
     no_cache: bool = False,
 ) -> TranslationMetadata:
     translation_provider = provider or TranslationProviderFactory.create(
@@ -371,8 +368,9 @@ def run_translate_step(
         ),
     )
     if (
-        translation_provider.max_output_tokens < 1
-        or translation_provider.context_window_tokens
+        translation_provider.max_output_tokens is not None
+        and translation_provider.context_window_tokens is not None
+        and translation_provider.context_window_tokens
         <= translation_provider.max_output_tokens + CONTEXT_SAFETY_TOKENS
     ):
         raise ValueError(
@@ -404,9 +402,7 @@ def run_translate_step(
     try:
         page_sources = get_translation_page_sources(ocr_step.document_id)
         missing_page_sources = [
-            page.page
-            for page in ocr_step.data
-            if page.page not in page_sources
+            page.page for page in ocr_step.data if page.page not in page_sources
         ]
         if missing_page_sources:
             raise RuntimeError(
@@ -451,9 +447,7 @@ def run_translate_step(
                 llm_model=translation_provider.model,
                 prompt_version=TRANSLATION_PROMPT_VERSION,
             )
-            cached_translation = (
-                None if no_cache else get_completed_translation(key)
-            )
+            cached_translation = None if no_cache else get_completed_translation(key)
             cached_page = (
                 _restore_cached_page(page, cached_translation.span_translations)
                 if cached_translation is not None

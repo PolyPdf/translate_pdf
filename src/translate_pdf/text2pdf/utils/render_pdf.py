@@ -1,0 +1,674 @@
+from __future__ import annotations
+
+import logging
+import re
+from collections import Counter
+from io import BytesIO
+from itertools import pairwise
+from math import isfinite
+from pathlib import Path
+from statistics import fmean
+
+import pymupdf
+from PIL import ImageFont
+
+from ...ocr2pdf.model.metadata import (
+    BoundingBox,
+    Ocr2PdfMetadata,
+    PageMetadata,
+)
+from ...shared.litellm.model.llm_config import LlmConfig
+from ...translate.model.metadata import (
+    TranslatedPageMetadata,
+    TranslationMetadata,
+)
+from ...translate.model.translation_provider_config import TranslationProviderConfig
+from ..model.constant import DEFAULT_FONT_FAMILY_FALLBACKS
+from ..model.font_asset import FontAsset
+from ..model.font_recommendation import FontRecommendation
+from ..model.line_span import LineSpan
+from ..model.prepared_line import PreparedLine
+from ..model.resolved_font import ResolvedFont
+from ..model.text2pdf_config import Text2PdfConfig
+from ..model.text_line import TextLine
+from ..model.vertical_bounds import VerticalBounds
+from .font_assets import load_font_assets
+from .font_evaluator import evaluate_page_fonts, resolve_font_llm_config
+
+logger = logging.getLogger(__name__)
+PDF_POINTS_PER_REM = 12.0
+DEFAULT_FONT_SIZE = 11.0
+
+
+def render_translated_pdf(
+    source_pdf: Path,
+    output_pdf: Path,
+    ocr_metadata: Ocr2PdfMetadata,
+    translation_metadata: TranslationMetadata,
+    config: Text2PdfConfig,
+    translation_config: TranslationProviderConfig | None = None,
+) -> None:
+    if not ocr_metadata.success:
+        raise ValueError("OCR step did not complete successfully")
+    if not translation_metadata.success:
+        raise ValueError("Translation step did not complete successfully")
+    if translation_config is None:
+        translation_config = TranslationProviderConfig()
+
+    ocr_pages = {page.page: page for page in ocr_metadata.data}
+    translated_pages = {page.page: page for page in translation_metadata.data}
+    if ocr_pages.keys() != translated_pages.keys():
+        raise ValueError("OCR and translation page sets do not match")
+
+    font_assets = load_font_assets(config.fonts_directory)
+    font_assets_by_family: dict[str, FontAsset] = {}
+    for asset in font_assets:
+        font_assets_by_family.setdefault(asset.family.casefold(), asset)
+    font_llm_config = resolve_font_llm_config(config, translation_config)
+
+    output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with pymupdf.open(source_pdf) as document:
+            for page_number, translated_page in translated_pages.items():
+                page_index = page_number - 1
+                if not 0 <= page_index < document.page_count:
+                    raise ValueError(f"Page number is outside the PDF: {page_number}")
+                page = document[page_index]
+                ocr_page = ocr_pages[page_number]
+                if len(ocr_page.text) != len(translated_page.text):
+                    raise ValueError(
+                        f"OCR and translation span counts differ on page {page_number}"
+                    )
+                _render_page(
+                    document,
+                    page,
+                    ocr_page,
+                    translated_page,
+                    config,
+                    font_assets,
+                    font_assets_by_family,
+                    font_llm_config,
+                )
+            document.save(output_pdf, garbage=4, deflate=True)
+    except Exception:
+        output_pdf.unlink(missing_ok=True)
+        raise
+
+
+def _render_page(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+    config: Text2PdfConfig,
+    font_assets: tuple[FontAsset, ...],
+    font_assets_by_family: dict[str, FontAsset],
+    font_llm_config: LlmConfig,
+) -> None:
+    lines = _build_text_lines(ocr_page, translated_page)
+    if not lines:
+        return
+    padding = config.box_padding_rem * PDF_POINTS_PER_REM
+    page_bounds = page.rect
+    vertical_bounds = _resolve_vertical_bounds(lines, page_bounds, padding)
+    recommendations: dict[int, FontRecommendation] = {}
+    if config.font_family is None and font_assets:
+        recommendations = evaluate_page_fonts(
+            ocr_page.page,
+            page.rect.width,
+            page.rect.height,
+            lines,
+            font_assets,
+            llm_config=font_llm_config,
+        )
+
+    font_cache: dict[str, ResolvedFont] = {}
+    prepared: list[PreparedLine] = []
+    for line_index, (line, vertical) in enumerate(zip(lines, vertical_bounds)):
+        recommendation = recommendations.get(line_index)
+        family = config.font_family or (
+            recommendation.family
+            if recommendation is not None
+            else line.font_family or _default_asset_family(font_assets_by_family)
+        )
+        cache_key = family.casefold()
+        font = font_cache.get(cache_key)
+        if font is None:
+            font = _resolve_font(
+                document,
+                page,
+                family,
+                line_index,
+                font_assets_by_family,
+            )
+            font_cache[cache_key] = font
+        prepared_line = _prepare_line(
+            page,
+            line,
+            vertical,
+            lines,
+            vertical_bounds,
+            font,
+            config,
+            padding,
+            recommendation.font_size_scale
+            if recommendation is not None and config.font_size is None
+            else 1.0,
+        )
+        if prepared_line is not None:
+            prepared.append(prepared_line)
+
+    # Draw every cover before writing any translation so overlapping source
+    # regions cannot paint over text inserted for a preceding line.
+    for prepared_line in prepared:
+        page.draw_rect(
+            prepared_line.box,
+            color=None,
+            fill=_rgb(config.background_color),
+            fill_opacity=config.background_opacity,
+            overlay=True,
+        )
+    for prepared_line in prepared:
+        _insert_text(
+            page,
+            prepared_line.box,
+            prepared_line.text,
+            prepared_line.font,
+            prepared_line.font_size,
+            _rgb(config.text_color),
+        )
+
+
+def _default_asset_family(font_assets_by_family: dict[str, FontAsset]) -> str:
+    for family in DEFAULT_FONT_FAMILY_FALLBACKS:
+        asset = font_assets_by_family.get(family.casefold())
+        if asset is not None:
+            return asset.family
+    return next(
+        (asset.family for asset in font_assets_by_family.values()),
+        "",
+    )
+
+
+def _build_text_lines(
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+) -> list[TextLine]:
+    spans: list[LineSpan] = []
+    for span_index, (source, translated) in enumerate(
+        zip(ocr_page.text, translated_page.text, strict=True)
+    ):
+        if source.text != translated.translation.source_text:
+            raise ValueError(
+                f"OCR and translation source text differs on page "
+                f"{ocr_page.page}, span {span_index}"
+            )
+        if source.text.strip() and translated.translation.translation.strip():
+            spans.append(LineSpan(source, translated))
+
+    spans.sort(
+        key=lambda span: (
+            span.source.bounding_box.y + span.source.bounding_box.height / 2,
+            span.source.bounding_box.x,
+        )
+    )
+    groups: list[list[LineSpan]] = []
+    for span in spans:
+        if groups and _same_visual_line(groups[-1], span):
+            groups[-1].append(span)
+        else:
+            groups.append([span])
+    return [_combine_line(group) for group in groups]
+
+
+def _same_visual_line(group: list[LineSpan], candidate: LineSpan) -> bool:
+    group_box = _union_bounding_boxes([span.source.bounding_box for span in group])
+    candidate_box = candidate.source.bounding_box
+    group_center_y = group_box.y + group_box.height / 2
+    candidate_center_y = candidate_box.y + candidate_box.height / 2
+    font_size = fmean(_read_font_size(span.source.font_size) for span in group)
+    vertical_tolerance = max(
+        2.0,
+        min(
+            6.0,
+            min(group_box.height, candidate_box.height) * 0.25,
+            font_size * 0.25,
+        ),
+    )
+    if abs(group_center_y - candidate_center_y) > vertical_tolerance:
+        return False
+    horizontal_gap = max(0.0, candidate_box.x - (group_box.x + group_box.width))
+    return horizontal_gap <= max(18.0, min(font_size * 2, 40.0))
+
+
+def _combine_line(group: list[LineSpan]) -> TextLine:
+    ordered_spans = sorted(group, key=lambda span: span.source.bounding_box.x)
+    source_text = _join_line_span_text(ordered_spans, translated=False)
+    translated_text = _join_line_span_text(ordered_spans, translated=True)
+    bounding_box = _union_bounding_boxes(
+        [span.source.bounding_box for span in ordered_spans]
+    )
+    font_families = Counter(
+        span.source.font_family
+        for span in ordered_spans
+        if span.source.font_family is not None
+    )
+    font_family = font_families.most_common(1)[0][0] if font_families else None
+    return TextLine(
+        source_text=source_text,
+        translated_text=translated_text,
+        bounding_box=bounding_box,
+        font_family=font_family,
+        font_size=fmean(
+            _read_font_size(span.source.font_size) for span in ordered_spans
+        ),
+        center_x=bounding_box.x + bounding_box.width / 2,
+        center_y=bounding_box.y + bounding_box.height / 2,
+    )
+
+
+def _join_line_span_text(group: list[LineSpan], *, translated: bool) -> str:
+    chunks: list[str] = []
+    previous_span: LineSpan | None = None
+    for span in group:
+        value = (
+            span.translated.translation.translation if translated else span.source.text
+        )
+        if previous_span is not None and chunks:
+            previous_box = previous_span.source.bounding_box
+            current_box = span.source.bounding_box
+            gap = current_box.x - (previous_box.x + previous_box.width)
+            separation = max(
+                1.0,
+                min(
+                    3.0,
+                    min(
+                        _read_font_size(previous_span.source.font_size),
+                        _read_font_size(span.source.font_size),
+                    )
+                    * 0.15,
+                ),
+            )
+            previous_value = chunks[-1]
+            source_boundary = (
+                previous_span.source.text[-1].isspace() or span.source.text[0].isspace()
+            )
+            adjacent_single_characters = (
+                len(previous_span.source.text.strip()) == 1
+                and len(span.source.text.strip()) == 1
+            )
+            if (
+                (
+                    source_boundary
+                    or (gap > separation and not adjacent_single_characters)
+                )
+                and previous_value
+                and value
+                and not previous_value[-1].isspace()
+                and not value[0].isspace()
+            ):
+                chunks.append(" ")
+        chunks.append(value)
+        previous_span = span
+    return "".join(chunks)
+
+
+def _union_bounding_boxes(boxes: list[BoundingBox]) -> BoundingBox:
+    left = min(box.x for box in boxes)
+    top = min(box.y for box in boxes)
+    right = max(box.x + box.width for box in boxes)
+    bottom = max(box.y + box.height for box in boxes)
+    return BoundingBox(left, top, right - left, bottom - top)
+
+
+def _resolve_vertical_bounds(
+    lines: list[TextLine],
+    page_bounds: pymupdf.Rect,
+    padding: float,
+) -> list[VerticalBounds]:
+    bounds = [
+        VerticalBounds(
+            max(page_bounds.y0, line.bounding_box.y - padding),
+            min(
+                page_bounds.y1,
+                line.bounding_box.y + line.bounding_box.height + padding,
+            ),
+        )
+        for line in lines
+    ]
+    line_order = sorted(range(len(lines)), key=lambda index: lines[index].center_y)
+    mutable_bounds = [[item.top, item.bottom] for item in bounds]
+    for first_index, second_index in pairwise(line_order):
+        first = lines[first_index]
+        second = lines[second_index]
+        if second.center_y - first.center_y < 1.0:
+            continue
+        first_box = first.bounding_box
+        second_box = second.bounding_box
+        if (
+            first_box.x + first_box.width <= second_box.x
+            or second_box.x + second_box.width <= first_box.x
+        ):
+            continue
+        first_bottom = mutable_bounds[first_index][1]
+        second_top = mutable_bounds[second_index][0]
+        if first_bottom > second_top:
+            boundary = (first.center_y + second.center_y) / 2
+            safety_gap = min(padding, max(0.0, second.center_y - first.center_y) / 2)
+            mutable_bounds[first_index][1] = min(
+                first_bottom, boundary - safety_gap / 2
+            )
+            mutable_bounds[second_index][0] = max(second_top, boundary + safety_gap / 2)
+    return [VerticalBounds(top=top, bottom=bottom) for top, bottom in mutable_bounds]
+
+
+def _prepare_line(
+    page: pymupdf.Page,
+    line: TextLine,
+    vertical: VerticalBounds,
+    lines: list[TextLine],
+    vertical_bounds: list[VerticalBounds],
+    font: ResolvedFont,
+    config: Text2PdfConfig,
+    padding: float,
+    font_size_scale: float,
+) -> PreparedLine | None:
+    if vertical.bottom <= vertical.top:
+        return None
+    left_bound, right_bound = _horizontal_bounds(
+        page.rect, line, vertical, lines, vertical_bounds, padding
+    )
+    available_width = right_bound - left_bound
+    if available_width <= 0:
+        return None
+
+    font_size = (config.font_size or line.font_size) * font_size_scale
+    box_height = vertical.bottom - vertical.top
+    if font.pillow_metrics is not None:
+        ascent, descent = font.pillow_metrics.getmetrics()
+        metric_height = ascent + descent
+        if metric_height > 0:
+            font_size = min(font_size, box_height * 1000 / metric_height)
+    original_width = max(line.bounding_box.width, 0.0)
+    target_width = _text_width(font, line.translated_text, font_size)
+    source_width = _text_width(font, line.source_text, font_size)
+    ratio_width = (
+        original_width * target_width / source_width
+        if source_width > 0
+        else original_width
+    )
+    required_width = max(original_width, ratio_width, target_width) + 2 * padding
+    if required_width > available_width and target_width > 0:
+        available_text_width = max(available_width - 2 * padding, 1.0)
+        font_size *= min(1.0, available_text_width / target_width)
+        target_width = _text_width(font, line.translated_text, font_size)
+        source_width = _text_width(font, line.source_text, font_size)
+        ratio_width = (
+            original_width * target_width / source_width
+            if source_width > 0
+            else original_width
+        )
+        required_width = min(
+            available_width,
+            max(original_width, ratio_width, target_width) + 2 * padding,
+        )
+
+    box_width = min(available_width, required_width)
+    preferred_left = line.bounding_box.x - padding
+    left = min(max(preferred_left, left_bound), right_bound - box_width)
+    box = pymupdf.Rect(left, vertical.top, left + box_width, vertical.bottom)
+    return PreparedLine(box, line.translated_text, font, font_size)
+
+
+def _horizontal_bounds(
+    page_bounds: pymupdf.Rect,
+    line: TextLine,
+    vertical: VerticalBounds,
+    lines: list[TextLine],
+    vertical_bounds: list[VerticalBounds],
+    padding: float,
+) -> tuple[float, float]:
+    left = page_bounds.x0
+    right = page_bounds.x1
+    line_left = line.bounding_box.x
+    line_right = line_left + line.bounding_box.width
+    for other, other_vertical in zip(lines, vertical_bounds, strict=True):
+        if other is line or min(vertical.bottom, other_vertical.bottom) <= max(
+            vertical.top, other_vertical.top
+        ):
+            continue
+        other_left = other.bounding_box.x
+        other_right = other_left + other.bounding_box.width
+        if other_right <= line_left:
+            left = max(left, other_right + padding)
+        elif other_left >= line_right:
+            right = min(right, other_left - padding)
+        elif line.center_x < other.center_x:
+            right = min(right, (line_right + other_left) / 2)
+        else:
+            left = max(left, (other_right + line_left) / 2)
+    return left, right
+
+
+def _insert_text(
+    page: pymupdf.Page,
+    box: pymupdf.Rect,
+    text: str,
+    font: ResolvedFont,
+    font_size: float,
+    color: tuple[float, float, float],
+) -> None:
+    current_size = max(font_size, 0.1)
+    while current_size >= 0.1:
+        remaining_height = page.insert_textbox(
+            box,
+            text,
+            fontname=font.resource_name,
+            fontsize=current_size,
+            color=color,
+            overlay=True,
+        )
+        if remaining_height >= 0:
+            return
+        current_size = max(0.1, current_size * 0.9)
+        if current_size == 0.1:
+            break
+    raise ValueError("Translated text cannot fit inside the page bounds")
+
+
+def _resolve_font(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    family: str,
+    span_index: int,
+    font_assets_by_family: dict[str, FontAsset],
+) -> ResolvedFont:
+    if family:
+        font_path = Path(family)
+        if font_path.is_file():
+            try:
+                return _insert_font_file(page, font_path, span_index)
+            except Exception as error:  # noqa: BLE001
+                logger.warning(
+                    "Could not load configured font file %s (%s); using fallback",
+                    font_path.name,
+                    type(error).__name__,
+                )
+
+        asset = font_assets_by_family.get(family.casefold())
+        if asset is not None:
+            try:
+                return _insert_font_file(
+                    page,
+                    asset.path,
+                    span_index,
+                    asset.metrics,
+                )
+            except Exception as error:  # noqa: BLE001
+                logger.warning(
+                    "Could not load selected font family %s (%s); using fallback",
+                    family,
+                    type(error).__name__,
+                )
+
+        embedded = _find_embedded_font(document, page, family)
+        if embedded is not None:
+            font_bytes = embedded
+            resource_name = _available_font_resource_name(page, span_index)
+            try:
+                try:
+                    pillow_metrics = ImageFont.truetype(BytesIO(font_bytes), size=1000)
+                except OSError:
+                    pillow_metrics = None
+                page.insert_font(fontname=resource_name, fontbuffer=font_bytes)
+                return ResolvedFont(
+                    resource_name,
+                    pymupdf.Font(fontbuffer=font_bytes),
+                    pillow_metrics,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "Could not reuse embedded PDF font family: %s; using fallback",
+                    family,
+                )
+
+    builtin_name = _builtin_font_name(family)
+    if builtin_name is not None:
+        try:
+            return ResolvedFont(builtin_name, pymupdf.Font(fontname=builtin_name))
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not load built-in font family: %s", family)
+
+    fallback_asset = font_assets_by_family.get("noto sans jp")
+    if fallback_asset is None:
+        fallback_asset = font_assets_by_family.get("noto sans")
+    if fallback_asset is not None:
+        try:
+            return _insert_font_file(
+                page,
+                fallback_asset.path,
+                span_index,
+                fallback_asset.metrics,
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "Could not load default font asset %s (%s)",
+                fallback_asset.path.name,
+                type(error).__name__,
+            )
+
+    try:
+        return ResolvedFont("japan", pymupdf.Font(fontname="japan"))
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not load a font family or the built-in fallback")
+        return ResolvedFont("helv", pymupdf.Font(fontname="helv"))
+
+
+def _insert_font_file(
+    page: pymupdf.Page,
+    font_path: Path,
+    span_index: int,
+    pillow_metrics: ImageFont.FreeTypeFont | None = None,
+) -> ResolvedFont:
+    if pillow_metrics is None:
+        pillow_metrics = ImageFont.truetype(font_path.as_posix(), size=1000)
+    resource_name = _available_font_resource_name(page, span_index)
+    page.insert_font(fontname=resource_name, fontfile=font_path.as_posix())
+    return ResolvedFont(
+        resource_name,
+        pymupdf.Font(fontfile=font_path.as_posix()),
+        pillow_metrics,
+    )
+
+
+def _find_embedded_font(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    family: str,
+) -> bytes | None:
+    expected = _normalized_font_name(family)
+    if not expected:
+        return None
+    for font_info in page.get_fonts(full=True):
+        if len(font_info) < 5:
+            continue
+        xref, base_name = font_info[0], font_info[3]
+        if (
+            not isinstance(xref, int)
+            or xref <= 0
+            or not isinstance(base_name, str)
+            or _normalized_font_name(base_name) != expected
+        ):
+            continue
+        extracted = document.extract_font(xref)
+        if len(extracted) > 3 and isinstance(extracted[3], bytes) and extracted[3]:
+            return extracted[3]
+    return None
+
+
+def _normalized_font_name(value: str) -> str:
+    base_name = value.split("+")[-1].casefold()
+    for style in ("regular", "bold", "italic", "oblique", "medium", "light"):
+        base_name = base_name.replace(style, "")
+    return re.sub(r"[^a-z0-9]", "", base_name)
+
+
+def _available_font_resource_name(page: pymupdf.Page, span_index: int) -> str:
+    existing_names = {
+        str(font_info[4])
+        for font_info in page.get_fonts(full=True)
+        if len(font_info) > 4
+    }
+    resource_name = f"TPDF{span_index}"
+    while resource_name in existing_names:
+        resource_name += "_"
+    return resource_name
+
+
+def _builtin_font_name(family: str) -> str | None:
+    normalized = re.sub(r"[^a-z0-9]", "", family.casefold())
+    if "droidsansfallback" in normalized:
+        return "japan"
+    if normalized in {"helv", "helvetica", "arial", "sansserif"}:
+        return "helv"
+    if normalized in {"tiro", "times", "timesroman", "timesnewroman", "serif"}:
+        return "tiro"
+    if normalized in {"cour", "courier", "couriernew", "monospace"}:
+        return "cour"
+    if normalized in {"symb", "symbol"}:
+        return "symb"
+    if normalized in {"zadb", "zapfdingbats"}:
+        return "zadb"
+    return None
+
+
+def _read_font_size(value: str) -> float:
+    normalized = value.strip().casefold()
+    if normalized.endswith(("px", "pt")):
+        normalized = normalized[:-2].strip()
+    try:
+        size = float(normalized)
+    except ValueError:
+        return DEFAULT_FONT_SIZE
+    return size if isfinite(size) and size > 0 else DEFAULT_FONT_SIZE
+
+
+def _text_width(font: ResolvedFont, text: str, font_size: float) -> float:
+    lines = text.splitlines() or [text]
+    if font.pillow_metrics is not None:
+        return max(
+            (font.pillow_metrics.getlength(line) * font_size / 1000 for line in lines),
+            default=0.0,
+        )
+    return max(
+        (font.metrics.text_length(line, fontsize=font_size) for line in lines),
+        default=0.0,
+    )
+
+
+def _rgb(color: str) -> tuple[float, float, float]:
+    return (
+        int(color[1:3], 16) / 255,
+        int(color[3:5], 16) / 255,
+        int(color[5:7], 16) / 255,
+    )

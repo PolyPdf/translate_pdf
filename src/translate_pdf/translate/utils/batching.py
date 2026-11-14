@@ -1,9 +1,8 @@
 import json
 from math import ceil
 
-from litellm import token_counter
-
 from ...ocr2pdf.model.metadata import PageMetadata
+from ...shared.litellm.utils.completion import count_tokens
 from ..model.constant import (
     CONTEXT_SAFETY_TOKENS,
     TOKEN_ESTIMATE_MARGIN,
@@ -23,11 +22,11 @@ def estimate_translation_batch(
     return TranslationBatch(
         spans=spans,
         input_tokens=ceil(
-            token_counter(model=model, text=prompt + request + schema)
+            count_tokens(model=model, text=prompt + request + schema)
             * TOKEN_ESTIMATE_MARGIN
         ),
         output_tokens=ceil(
-            token_counter(model=model, text=response)
+            count_tokens(model=model, text=response)
             * TOKEN_ESTIMATE_MARGIN
             * TRANSLATION_OUTPUT_EXPANSION
         ),
@@ -54,16 +53,15 @@ def batch_page_spans(
     page: PageMetadata,
     prompt: str,
     model: str,
-    context_window_tokens: int,
-    max_output_tokens: int,
+    context_window_tokens: int | None,
+    max_output_tokens: int | None,
 ) -> list[TranslationBatch]:
-    input_budget = context_window_tokens - max_output_tokens - CONTEXT_SAFETY_TOKENS
-
     def fits(batch: TranslationBatch) -> bool:
         return (
-            batch.input_tokens <= input_budget
-            and batch.output_tokens <= max_output_tokens
-        )
+            context_window_tokens is None
+            or batch.input_tokens + (max_output_tokens or batch.output_tokens)
+            <= context_window_tokens - CONTEXT_SAFETY_TOKENS
+        ) and (max_output_tokens is None or batch.output_tokens <= max_output_tokens)
 
     batches: list[TranslationBatch] = []
     current: TranslationBatch | None = None
