@@ -1,5 +1,7 @@
 # Translate PDF
 
+> Mind you this README is temporary and it should be replaced in the future for a more detailed README
+
 Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM, and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work.
 
 ## What it provides
@@ -48,7 +50,7 @@ Set `API_KEY_LLM=...` in `.env`. Keep secrets out of YAML and source control. Fo
 
 ## Mount and persist data
 
-The included `compose.yml` runs PostgreSQL; the Python application runs on the host. Compose mounts the SQL initialization scripts read-only and persists the database under `POSTGRES_DATA_DIR` (default `./data/db-data`). Set that variable in `.env` to an absolute host directory to choose a different storage location:
+The included `docker-compose.yml` runs PostgreSQL; the Python application runs on the host. Compose mounts the SQL initialization scripts read-only and persists the database under `POSTGRES_DATA_DIR` (default `./data/db-data`). Set that variable in `.env` to an absolute host directory to choose a different storage location:
 
 ```dotenv
 POSTGRES_DATA_DIR=/srv/translate-pdf/postgres
