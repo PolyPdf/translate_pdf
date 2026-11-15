@@ -68,7 +68,10 @@ def get_output_file_name(
     run_path: Path,
     feature_name: str,
     file_name: str,
+    *,
+    create_parent: bool = True,
 ) -> Path:
     artifacts_path = run_path / ARTIFACTS_DIRECTORY / feature_name
-    artifacts_path.mkdir(parents=True, exist_ok=True)
+    if create_parent:
+        artifacts_path.mkdir(parents=True, exist_ok=True)
     return artifacts_path / f"{file_name}.txt"

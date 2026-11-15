@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import TypedDict
 
+from ...shared.litellm.model.token_usage import TokenUsage
+
 
 @dataclass(frozen=True)
 class BoundingBox:
@@ -26,6 +28,7 @@ class PageMetadata:
 
 @dataclass(frozen=True)
 class Ocr2PdfMetadata:
+    run_id: int
     document_id: int
     ocr_provider: str
     duration_seconds: float
@@ -34,6 +37,7 @@ class Ocr2PdfMetadata:
     status: str
     error_list: list[str]
     artifacts: list[str]
+    token_usage: TokenUsage
     data: list[PageMetadata]
 
 

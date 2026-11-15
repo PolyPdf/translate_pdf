@@ -4,6 +4,11 @@ from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
 
+from ...shared.litellm.utils.token_usage import (
+    TokenUsageCollector,
+    empty_token_usage,
+    track_token_usage,
+)
 from ...shared.logging.utils.logging_config import configure_logging
 from ..model.constant import (
     MAX_IN_FLIGHT_BATCHES_PER_WORKER,
@@ -16,14 +21,19 @@ from ..providers.page_range_ocr_worker import PageRangeOcrWorker
 _worker_provider: PageRangeOcrWorker | None = None
 
 
+def get_page_batch_size(page_count: int, max_workers: int) -> int:
+    return min(PAGE_BATCH_SIZE, max(1, page_count // max_workers))
+
+
 def _initialize_worker(
     input_path: Path,
     provider_factory: Callable[[], PageRangeOcrWorker],
     ocr_config: OCRConfig,
+    log_file: Path | None,
 ) -> None:
     global _worker_provider
 
-    configure_logging()
+    configure_logging(log_file)
     _worker_provider = provider_factory()
     _worker_provider.open_page_source(input_path, ocr_config)
 
@@ -34,16 +44,17 @@ def _extract_batch(page_indices: list[int]) -> PageBatchResult:
         raise RuntimeError("OCR worker was not initialized")
 
     pages: list[TimedPageResult] = []
-    for page_index in page_indices:
-        started_at = perf_counter()
-        try:
-            result = provider.extract_page_index(page_index)
-            if result.page_number != page_index + 1:
-                raise ValueError("OCR provider returned an unexpected page number")
-        except Exception as error:  # noqa: BLE001
-            return PageBatchResult(pages, error)
-        pages.append(TimedPageResult(result, perf_counter() - started_at))
-    return PageBatchResult(pages)
+    with track_token_usage() as token_usage:
+        for page_index in page_indices:
+            started_at = perf_counter()
+            try:
+                result = provider.extract_page_index(page_index)
+                if result.page_number != page_index + 1:
+                    raise ValueError("OCR provider returned an unexpected page number")
+            except Exception as error:  # noqa: BLE001
+                return PageBatchResult(pages, token_usage.snapshot(), error)
+            pages.append(TimedPageResult(result, perf_counter() - started_at))
+    return PageBatchResult(pages, token_usage=token_usage.snapshot())
 
 
 def extract_parallel_pages(
@@ -51,19 +62,25 @@ def extract_parallel_pages(
     page_numbers: Sequence[int],
     ocr_config: OCRConfig,
     provider_factory: Callable[[], PageRangeOcrWorker],
+    *,
+    token_usage_collector: TokenUsageCollector | None = None,
+    log_file: Path | None = None,
 ) -> Generator[TimedPageResult]:
+    if not page_numbers:
+        return
     page_indices = [page_number - 1 for page_number in page_numbers]
-    page_batches = [
-        page_indices[start : start + PAGE_BATCH_SIZE]
-        for start in range(0, len(page_indices), PAGE_BATCH_SIZE)
-    ]
     worker_count = min(ocr_config.max_workers, len(page_indices))
+    batch_size = get_page_batch_size(len(page_indices), worker_count)
+    page_batches = [
+        page_indices[start : start + batch_size]
+        for start in range(0, len(page_indices), batch_size)
+    ]
     max_in_flight = worker_count * MAX_IN_FLIGHT_BATCHES_PER_WORKER
     executor = ProcessPoolExecutor(
         max_workers=worker_count,
         mp_context=get_context("spawn"),
         initializer=_initialize_worker,
-        initargs=(input_path, provider_factory, ocr_config),
+        initargs=(input_path, provider_factory, ocr_config, log_file),
     )
     pending: dict[Future[PageBatchResult], int] = {}
     ready: dict[int, PageBatchResult] = {}
@@ -104,7 +121,9 @@ def extract_parallel_pages(
                 try:
                     result = future.result()
                 except Exception as error:  # noqa: BLE001 - report worker crashes
-                    result = PageBatchResult([], error)
+                    result = PageBatchResult([], empty_token_usage(), error)
+                if token_usage_collector is not None:
+                    token_usage_collector.add(result.token_usage)
                 ready[batch_index] = result
                 if result.error is not None:
                     failure_batch = (

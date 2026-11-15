@@ -13,13 +13,10 @@ wheels/
 
 # Virtual environments
 .venv
-**/assets/output
-**/assets/input
-**/assets/documents
 
 .env
 /app-config.yml
 
-# Database data directories (MariaDB legacy and PostgreSQL)
+# Database and data directories
 data/
 postgres-data/

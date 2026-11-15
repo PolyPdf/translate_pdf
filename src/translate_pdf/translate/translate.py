@@ -4,8 +4,14 @@ from time import perf_counter
 
 import psycopg2
 
-from ..ocr2pdf.model.metadata import Ocr2PdfMetadata, PageMetadata
+from ..ocr2pdf.model.constant import OCR2PDF_FEATURE_NAME
+from ..ocr2pdf.model.metadata import PageMetadata
+from ..ocr2pdf.utils.metadata import deserialize_ocr_metadata
 from ..shared.database.model.translation_key import TranslationKey
+from ..shared.database.utils.run_repository import (
+    get_processing_run_path,
+    get_processing_run_step_result,
+)
 from ..shared.database.utils.translation_repository import (
     begin_translation,
     fail_translation,
@@ -15,14 +21,13 @@ from ..shared.database.utils.translation_repository import (
     hash_translation_source,
     save_translation,
 )
+from ..shared.litellm.utils.payload import compact_json
+from ..shared.litellm.utils.token_usage import TokenUsageCollector, track_token_usage
 from ..shared.model.extraction_quality import ExtractionQuality
 from ..shared.model.processing_status import ProcessingStatus
 from ..shared.model.translation import TranslationSpan
 from .model.constant import (
     CONTEXT_SAFETY_TOKENS,
-    DEFAULT_CONTEXT_WINDOW_TOKENS,
-    DEFAULT_MAX_OUTPUT_TOKENS,
-    DEFAULT_TRANSLATION_API_BASE,
     DEFAULT_TRANSLATION_MODEL,
     TRANSLATION_PROMPT,
     TRANSLATION_PROMPT_VERSION,
@@ -65,6 +70,8 @@ def _translate_page(
     target_language: str,
     provider: TranslationProvider,
 ) -> TranslatedPageMetadata:
+    if source_language == target_language:
+        return _build_translated_page(page, {}, {})
     prompt = TRANSLATION_PROMPT.format(
         source_language=source_language, target_language=target_language
     )
@@ -84,6 +91,7 @@ def _translate_page(
     request_number = 0
     while pending_batches:
         batch, batch_number, split_path = pending_batches.pop()
+        request_prompt = batch.prompt or prompt
         current_request = (batch, batch_number, split_path)
         request_number += 1
         batch_started_at = perf_counter()
@@ -102,17 +110,63 @@ def _translate_page(
             batch.output_tokens,
         )
         try:
-            batch_translations = provider.translate_batch(
-                page.page,
-                batch.spans,
-                prompt,
-            )
+            try:
+                batch_translations = provider.translate_batch(
+                    page.page,
+                    batch.spans,
+                    request_prompt,
+                )
+            except TranslationResponseError as response_error:
+                if (
+                    not response_error.retryable
+                    or not response_error.translations
+                    or not response_error.translations.keys() < batch.spans.keys()
+                ):
+                    raise
+                batch_translations = response_error.translations
+                missing_spans = {
+                    span_id: text
+                    for span_id, text in batch.spans.items()
+                    if span_id not in batch_translations
+                }
+                retry_prompt = (
+                    request_prompt
+                    + "\nUse this source context for meaning and terminology. "
+                    "Translate only IDs in the user's spans.\n"
+                    + compact_json(
+                        {
+                            "source_context": {
+                                span_id: batch.spans[span_id]
+                                for span_id in batch_translations
+                            }
+                        }
+                    )
+                )
+                pending_batches.append(
+                    (
+                        estimate_translation_batch(
+                            missing_spans, page.page, retry_prompt, provider.model
+                        ),
+                        batch_number,
+                        split_path + ("incomplete",),
+                    )
+                )
+                logger.warning(
+                    "Translation response partially recovered page: %s batch: %s/%s "
+                    "request: %s retained_spans: %s retry_span_ids: %s",
+                    page.page,
+                    batch_number,
+                    len(batches),
+                    request_number,
+                    len(batch_translations),
+                    list(missing_spans),
+                )
         except Exception as error:
             if is_context_window_error(error):
                 reason = "provider context limit"
             elif is_output_repetition_error(error):
                 reason = "provider output repetition limit"
-            elif isinstance(error, TranslationResponseError):
+            elif isinstance(error, TranslationResponseError) and error.retryable:
                 reason = error.reason
             else:
                 request_error = format_translation_request_error(
@@ -140,7 +194,7 @@ def _translate_page(
                     request_number,
                     len(batches),
                     page,
-                    prompt,
+                    request_prompt,
                     provider,
                     reason,
                     perf_counter() - batch_started_at,
@@ -168,7 +222,7 @@ def _translate_page(
             continue
 
         unchanged_ids = find_unchanged_text_ids(
-            batch.spans,
+            {span_id: batch.spans[span_id] for span_id in batch_translations},
             batch_translations,
             source_language,
             target_language,
@@ -205,7 +259,7 @@ def _translate_page(
                 )
                 continue
             unchanged_batch = estimate_translation_batch(
-                unchanged_spans, page.page, prompt, provider.model
+                unchanged_spans, page.page, request_prompt, provider.model
             )
             echo_path = split_path + ("echo",)
             logger.warning(
@@ -236,7 +290,7 @@ def _translate_page(
                     request_number,
                     len(batches),
                     page,
-                    prompt,
+                    request_prompt,
                     provider,
                     "unchanged source text",
                     perf_counter() - batch_started_at,
@@ -288,6 +342,11 @@ def _restore_cached_page(
 ) -> TranslatedPageMetadata | None:
     expected_indices = list(range(len(page.text)))
     if [span["index"] for span in span_translations] != expected_indices:
+        return None
+    if any(
+        source.text.strip() and not stored["translation"].strip()
+        for source, stored in zip(page.text, span_translations, strict=True)
+    ):
         return None
     translations = {
         int(span["index"]): str(span["translation"]) for span in span_translations
@@ -344,16 +403,47 @@ def _queue_smaller_batches(
 
 
 def run_translate_step(
-    ocr_step: Ocr2PdfMetadata,
+    run_id: int,
     source_language: str,
     target_language: str,
     *,
     provider: TranslationProvider | None = None,
     model: str = DEFAULT_TRANSLATION_MODEL,
-    api_base: str = DEFAULT_TRANSLATION_API_BASE,
-    context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
-    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+    api_base: str | None = None,
+    context_window_tokens: int | None = None,
+    max_output_tokens: int | None = None,
     no_cache: bool = False,
+    write_artifacts: bool = True,
+) -> TranslationMetadata:
+    with track_token_usage() as token_usage:
+        return _run_translate_step(
+            run_id,
+            source_language,
+            target_language,
+            provider=provider,
+            model=model,
+            api_base=api_base,
+            context_window_tokens=context_window_tokens,
+            max_output_tokens=max_output_tokens,
+            no_cache=no_cache,
+            write_artifacts=write_artifacts,
+            token_usage=token_usage,
+        )
+
+
+def _run_translate_step(
+    run_id: int,
+    source_language: str,
+    target_language: str,
+    *,
+    provider: TranslationProvider | None = None,
+    model: str = DEFAULT_TRANSLATION_MODEL,
+    api_base: str | None = None,
+    context_window_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    no_cache: bool = False,
+    write_artifacts: bool,
+    token_usage: TokenUsageCollector,
 ) -> TranslationMetadata:
     translation_provider = provider or TranslationProviderFactory.create(
         TranslationProviderType.LITELLM,
@@ -365,15 +455,21 @@ def run_translate_step(
         ),
     )
     if (
-        translation_provider.max_output_tokens < 1
-        or translation_provider.context_window_tokens
+        translation_provider.max_output_tokens is not None
+        and translation_provider.context_window_tokens is not None
+        and translation_provider.context_window_tokens
         <= translation_provider.max_output_tokens + CONTEXT_SAFETY_TOKENS
     ):
         raise ValueError(
             "The context window must leave room for input and output tokens"
         )
     started_at = perf_counter()
-    output_file = get_translation_path(ocr_step)
+    run_path = get_processing_run_path(run_id)
+    output_file = get_translation_path(run_path)
+    ocr_step = deserialize_ocr_metadata(
+        get_processing_run_step_result(run_id, OCR2PDF_FEATURE_NAME),
+        run_id,
+    )
     logger.info(
         "Translation started provider: %s model: %s source_language: %s "
         "target_language: %s "
@@ -393,9 +489,7 @@ def run_translate_step(
     try:
         page_sources = get_translation_page_sources(ocr_step.document_id)
         missing_page_sources = [
-            page.page
-            for page in ocr_step.data
-            if page.page not in page_sources
+            page.page for page in ocr_step.data if page.page not in page_sources
         ]
         if missing_page_sources:
             raise RuntimeError(
@@ -440,9 +534,7 @@ def run_translate_step(
                 llm_model=translation_provider.model,
                 prompt_version=TRANSLATION_PROMPT_VERSION,
             )
-            cached_translation = (
-                None if no_cache else get_completed_translation(key)
-            )
+            cached_translation = None if no_cache else get_completed_translation(key)
             cached_page = (
                 _restore_cached_page(page, cached_translation.span_translations)
                 if cached_translation is not None
@@ -501,6 +593,8 @@ def run_translate_step(
             cached_pages,
             translated_pages,
             pages,
+            write_artifact=write_artifacts,
+            token_usage=token_usage.snapshot(),
         )
     except Exception as error:
         failure_detail = (
@@ -509,21 +603,28 @@ def run_translate_step(
             else type(error).__name__
         )
         write_translation_step_report(
+            run_id,
             output_file,
             perf_counter() - started_at,
             False,
             [failure_detail],
             cached_pages,
             translated_pages,
+            token_usage=token_usage.snapshot(),
+            write_artifacts=write_artifacts,
         )
         raise
     write_translation_step_report(
+        run_id,
         output_file,
         result.duration_seconds,
         result.success,
         result.error_list,
         result.cached_pages,
         result.translated_pages,
+        result=result,
+        token_usage=token_usage.snapshot(),
+        write_artifacts=write_artifacts,
     )
     logger.info(
         "Translation completed pages: %s cached_pages: %s translated_pages: %s "
