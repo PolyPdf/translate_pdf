@@ -21,6 +21,7 @@ from ..shared.database.utils.translation_repository import (
     hash_translation_source,
     save_translation,
 )
+from ..shared.litellm.utils.payload import compact_json
 from ..shared.model.extraction_quality import ExtractionQuality
 from ..shared.model.processing_status import ProcessingStatus
 from ..shared.model.translation import TranslationSpan
@@ -89,6 +90,7 @@ def _translate_page(
     request_number = 0
     while pending_batches:
         batch, batch_number, split_path = pending_batches.pop()
+        request_prompt = batch.prompt or prompt
         current_request = (batch, batch_number, split_path)
         request_number += 1
         batch_started_at = perf_counter()
@@ -107,17 +109,63 @@ def _translate_page(
             batch.output_tokens,
         )
         try:
-            batch_translations = provider.translate_batch(
-                page.page,
-                batch.spans,
-                prompt,
-            )
+            try:
+                batch_translations = provider.translate_batch(
+                    page.page,
+                    batch.spans,
+                    request_prompt,
+                )
+            except TranslationResponseError as response_error:
+                if (
+                    not response_error.retryable
+                    or not response_error.translations
+                    or not response_error.translations.keys() < batch.spans.keys()
+                ):
+                    raise
+                batch_translations = response_error.translations
+                missing_spans = {
+                    span_id: text
+                    for span_id, text in batch.spans.items()
+                    if span_id not in batch_translations
+                }
+                retry_prompt = (
+                    request_prompt
+                    + "\nUse this source context for meaning and terminology. "
+                    "Translate only IDs in the user's spans.\n"
+                    + compact_json(
+                        {
+                            "source_context": {
+                                span_id: batch.spans[span_id]
+                                for span_id in batch_translations
+                            }
+                        }
+                    )
+                )
+                pending_batches.append(
+                    (
+                        estimate_translation_batch(
+                            missing_spans, page.page, retry_prompt, provider.model
+                        ),
+                        batch_number,
+                        split_path + ("incomplete",),
+                    )
+                )
+                logger.warning(
+                    "Translation response partially recovered page: %s batch: %s/%s "
+                    "request: %s retained_spans: %s retry_span_ids: %s",
+                    page.page,
+                    batch_number,
+                    len(batches),
+                    request_number,
+                    len(batch_translations),
+                    list(missing_spans),
+                )
         except Exception as error:
             if is_context_window_error(error):
                 reason = "provider context limit"
             elif is_output_repetition_error(error):
                 reason = "provider output repetition limit"
-            elif isinstance(error, TranslationResponseError):
+            elif isinstance(error, TranslationResponseError) and error.retryable:
                 reason = error.reason
             else:
                 request_error = format_translation_request_error(
@@ -145,7 +193,7 @@ def _translate_page(
                     request_number,
                     len(batches),
                     page,
-                    prompt,
+                    request_prompt,
                     provider,
                     reason,
                     perf_counter() - batch_started_at,
@@ -173,7 +221,7 @@ def _translate_page(
             continue
 
         unchanged_ids = find_unchanged_text_ids(
-            batch.spans,
+            {span_id: batch.spans[span_id] for span_id in batch_translations},
             batch_translations,
             source_language,
             target_language,
@@ -210,7 +258,7 @@ def _translate_page(
                 )
                 continue
             unchanged_batch = estimate_translation_batch(
-                unchanged_spans, page.page, prompt, provider.model
+                unchanged_spans, page.page, request_prompt, provider.model
             )
             echo_path = split_path + ("echo",)
             logger.warning(
@@ -241,7 +289,7 @@ def _translate_page(
                     request_number,
                     len(batches),
                     page,
-                    prompt,
+                    request_prompt,
                     provider,
                     "unchanged source text",
                     perf_counter() - batch_started_at,

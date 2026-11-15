@@ -1,20 +1,28 @@
 import hashlib
 import json
-from dataclasses import asdict
+import logging
+from dataclasses import fields
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from typing import cast
 
 import pymupdf
 
+from ....ocr2pdf.model.constant import LLM_OCR_SYSTEM_PROMPT, LLM_OCR_USER_PROMPT
 from ....ocr2pdf.model.metadata import BoundingBox, PageMetadata, TextMetadata
 from ....ocr2pdf.model.ocr_config import OCRConfig
+from ....ocr2pdf.model.ocr_provider_type import OcrProviderType
+from ....ocr2pdf.utils.llm_ocr_response import build_llm_ocr_response_format
 from ...config.database import open_connection
+from ...image.model.constant import LLM_IMAGE_SETTINGS
 from ...model.document import Document
 from ...model.extraction_quality import ExtractionQuality
 from ...model.page_extraction_method import PageExtractionMethod
 from ..model.cached_page import CachedPage
 from ..model.constant import OCR_CACHE_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 def sha256_file(file_path: Path) -> bytes:
@@ -33,8 +41,22 @@ def get_pdf_page_count(file_path: Path) -> int:
 
 
 def hash_ocr_configuration(provider_name: str, ocr_config: OCRConfig) -> bytes:
-    config_payload = asdict(ocr_config)
-    config_payload["llm_ocr"] = ocr_config.llm_ocr.public_settings
+    config_payload: dict[str, object] = {
+        field.name: getattr(ocr_config, field.name)
+        for field in fields(ocr_config)
+        if field.name not in {"max_workers", "llm_ocr"}
+    }
+    if provider_name not in {
+        OcrProviderType.PYMUPDF,
+        OcrProviderType.PYMUPDF4LLM,
+        OcrProviderType.RAPIDOCR,
+        OcrProviderType.RAPIDTESS,
+    }:
+        config_payload["llm_ocr"] = ocr_config.llm_ocr.public_settings
+    if provider_name == OcrProviderType.LLM_OCR:
+        config_payload["image_processing"] = LLM_IMAGE_SETTINGS
+        config_payload["prompts"] = [LLM_OCR_SYSTEM_PROMPT, LLM_OCR_USER_PROMPT]
+        config_payload["response_format"] = build_llm_ocr_response_format()
     payload = json.dumps(
         {
             "cacheVersion": OCR_CACHE_VERSION,
@@ -119,12 +141,26 @@ def load_cached_pages(
         cached_pages: dict[int, CachedPage] = {}
         for row in cursor.fetchall():
             page_number = int(row[0])
-            cached_pages[page_number] = CachedPage(
-                page_content=str(row[1]),
-                content_sha256=bytes(row[2]),
-                extraction_method=PageExtractionMethod(str(row[3])),
-                metadata=_page_metadata_from_json(row[4]),
-            )
+            try:
+                content = str(row[1])
+                content_sha256 = bytes(row[2])
+                if hashlib.sha256(content.encode("utf-8")).digest() != content_sha256:
+                    raise ValueError("Stored OCR content failed its integrity check")
+                metadata = _page_metadata_from_json(row[4])
+                if page_number < 1 or metadata.page != page_number:
+                    raise ValueError("Stored OCR metadata has an unexpected page number")
+                cached_pages[page_number] = CachedPage(
+                    page_content=content,
+                    content_sha256=content_sha256,
+                    extraction_method=PageExtractionMethod(str(row[3])),
+                    metadata=metadata,
+                )
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                logger.warning(
+                    "OCR cache ignored page: %s error_type: %s",
+                    page_number,
+                    type(error).__name__,
+                )
         return cached_pages
 
 
@@ -279,11 +315,17 @@ def _page_metadata_from_json(value: object) -> PageMetadata:
         span = _as_dict(raw_span)
         bounding_box = _as_dict(span["boundingBox"])
         font_family = span["fontFamily"]
+        font_size = span["fontSize"]
+        text = span["text"]
+        if not isinstance(text, str) or not isinstance(font_size, str) or (
+            font_family is not None and not isinstance(font_family, str)
+        ):
+            raise TypeError("Stored OCR text or font metadata is invalid")
         spans.append(
             TextMetadata(
-                text=str(span["text"]),
-                font_family=str(font_family) if font_family is not None else None,
-                font_size=str(span["fontSize"]),
+                text=text,
+                font_family=font_family,
+                font_size=font_size,
                 bounding_box=BoundingBox(
                     x=_as_float(bounding_box["x"]),
                     y=_as_float(bounding_box["y"]),
@@ -302,6 +344,8 @@ def _as_dict(value: object) -> dict[str, object]:
 
 
 def _as_int(value: object) -> int:
+    if isinstance(value, bool):
+        raise TypeError("Stored database integer has an invalid type")
     if isinstance(value, int):
         return value
     if isinstance(value, str):
@@ -318,8 +362,9 @@ def _as_bytes(value: object) -> bytes:
 
 
 def _as_float(value: object) -> float:
-    if isinstance(value, (float, int)):
-        return float(value)
-    if isinstance(value, str):
-        return float(value)
-    raise TypeError("Stored OCR coordinate has an invalid type")
+    if isinstance(value, bool) or not isinstance(value, (float, int, str)):
+        raise TypeError("Stored OCR coordinate has an invalid type")
+    number = float(value)
+    if not isfinite(number):
+        raise ValueError("Stored OCR coordinate must be finite")
+    return number

@@ -4,6 +4,9 @@
 
 - Never modify the README unless asked
 
+## Docs
+- If there is a change on `app-config.example.yml` we should update in `docs/` the related documents to the provided change
+
 ## Persistence and artifacts
 
 - Artifacts are write-only outputs for users. Never read an artifact to recover

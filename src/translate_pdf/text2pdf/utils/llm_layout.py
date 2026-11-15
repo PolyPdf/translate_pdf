@@ -1,10 +1,10 @@
-import base64
 import logging
 
 import pymupdf
 
 from ...ocr2pdf.model.metadata import BoundingBox, PageMetadata
 from ...shared.document.model.document_type import DocumentType
+from ...shared.image.utils.llm_image import render_llm_page_image
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.litellm.utils.completion import complete
 from ...shared.litellm.utils.payload import compact_json
@@ -70,10 +70,7 @@ def evaluate_page_layout(
     bounds = BoundingBox(
         float(rect.x0), float(rect.y0), float(rect.width), float(rect.height)
     )
-    pixmap = page.get_pixmap(dpi=LAYOUT_IMAGE_DPI, alpha=False)
-    image_url = "data:image/png;base64," + base64.b64encode(
-        pixmap.tobytes("png")
-    ).decode("ascii")
+    image_url = render_llm_page_image(page, LAYOUT_IMAGE_DPI, model=llm_config.model)
     payload = {
         "document_type": document_type.value,
         "page": ocr_page.page,

@@ -69,6 +69,10 @@ class LiteLLMTranslationProvider(TranslationProvider):
             raise TranslationResponseError("empty model response")
 
         choice = response.choices[0]
+        if choice.finish_reason == "content_filter":
+            raise TranslationResponseError(
+                "model filtered the translation response", retryable=False
+            )
         if choice.finish_reason in {"length", "max_tokens"}:
             raise TranslationResponseError(
                 "response truncated at the output token limit"
@@ -79,6 +83,8 @@ class LiteLLMTranslationProvider(TranslationProvider):
 
         try:
             return parse_translations(content, set(spans))
+        except TranslationResponseError:
+            raise
         except (TypeError, ValueError) as error:
             raise TranslationResponseError(
                 "invalid or incomplete translation JSON"

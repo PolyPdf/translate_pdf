@@ -17,14 +17,13 @@ from ...shared.database.utils.document_repository import (
 )
 from ...shared.model.extraction_quality import ExtractionQuality
 from ...shared.model.page_extraction_method import PageExtractionMethod
-from ..model.constant import PAGE_BATCH_SIZE
 from ..model.llm_ocr_response_error import LlmOcrResponseError
 from ..model.metadata import Ocr2PdfMetadata, PageMetadata
 from ..model.ocr_config import OCRConfig
 from ..model.page_batch_result import TimedPageResult
 from ..providers.ocr_provider import OcrProvider
 from ..providers.page_range_ocr_worker import PageRangeOcrWorker
-from .parallel_extraction import extract_parallel_pages
+from .parallel_extraction import extract_parallel_pages, get_page_batch_size
 from .step_report import write_step_reports
 
 logger = logging.getLogger(__name__)
@@ -112,7 +111,7 @@ def process_pdf_text_extraction(
                 for page_number, cached_page in load_cached_pages(
                     document_id, extraction_config_sha256
                 ).items()
-                if page_number <= page_count
+                if 1 <= page_number <= page_count
             }
         )
         for page_number, cached_page in cached_pages.items():
@@ -131,6 +130,7 @@ def process_pdf_text_extraction(
         begin_page_extractions(
             document_id, missing_page_numbers, extraction_config_sha256
         )
+        remaining_page_numbers = set(missing_page_numbers)
         logger.info(
             "PDF extraction cache reused_pages: %s missing_pages: %s total_pages: %s "
             "no_cache: %s",
@@ -154,7 +154,9 @@ def process_pdf_text_extraction(
             logger.info(
                 "PDF text extraction parallel workers: %s batch_pages: %s",
                 min(ocr_config.max_workers, len(missing_page_numbers)),
-                PAGE_BATCH_SIZE,
+                get_page_batch_size(
+                    len(missing_page_numbers), ocr_config.max_workers
+                ),
             )
         else:
             pages = _extract_serial_pages(
@@ -168,6 +170,10 @@ def process_pdf_text_extraction(
         with closing(pages):
             for timed_page in pages:
                 result = timed_page.result
+                if result.page_number not in remaining_page_numbers:
+                    raise ValueError(
+                        "OCR provider returned an unexpected or repeated page number"
+                    )
                 logger.warning(
                     "PDF page extracted page: %s provider: %s characters: %s "
                     "spans: %s ocr_attempted: %s native_fallback: %s "
@@ -207,8 +213,9 @@ def process_pdf_text_extraction(
                 )
                 page_content_by_number[result.page_number] = result.text
                 page_metadata_by_number[result.page_number] = metadata
+                remaining_page_numbers.remove(result.page_number)
 
-        if len(page_content_by_number) != page_count:
+        if remaining_page_numbers or len(page_content_by_number) != page_count:
             raise RuntimeError("OCR extraction did not produce all PDF pages")
         _write_available_pages(output_file, page_content_by_number)
     except Exception as error:

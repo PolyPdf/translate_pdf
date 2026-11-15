@@ -16,6 +16,10 @@ from ..providers.page_range_ocr_worker import PageRangeOcrWorker
 _worker_provider: PageRangeOcrWorker | None = None
 
 
+def get_page_batch_size(page_count: int, max_workers: int) -> int:
+    return min(PAGE_BATCH_SIZE, max(1, page_count // max_workers))
+
+
 def _initialize_worker(
     input_path: Path,
     provider_factory: Callable[[], PageRangeOcrWorker],
@@ -52,12 +56,15 @@ def extract_parallel_pages(
     ocr_config: OCRConfig,
     provider_factory: Callable[[], PageRangeOcrWorker],
 ) -> Generator[TimedPageResult]:
+    if not page_numbers:
+        return
     page_indices = [page_number - 1 for page_number in page_numbers]
-    page_batches = [
-        page_indices[start : start + PAGE_BATCH_SIZE]
-        for start in range(0, len(page_indices), PAGE_BATCH_SIZE)
-    ]
     worker_count = min(ocr_config.max_workers, len(page_indices))
+    batch_size = get_page_batch_size(len(page_indices), worker_count)
+    page_batches = [
+        page_indices[start : start + batch_size]
+        for start in range(0, len(page_indices), batch_size)
+    ]
     max_in_flight = worker_count * MAX_IN_FLIGHT_BATCHES_PER_WORKER
     executor = ProcessPoolExecutor(
         max_workers=worker_count,

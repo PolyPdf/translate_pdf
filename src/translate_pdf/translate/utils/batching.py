@@ -32,6 +32,7 @@ def estimate_translation_batch(
             * TOKEN_ESTIMATE_MARGIN
             * TRANSLATION_OUTPUT_EXPANSION
         ),
+        prompt=prompt,
     )
 
 

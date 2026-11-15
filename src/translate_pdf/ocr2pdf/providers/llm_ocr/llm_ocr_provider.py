@@ -1,4 +1,3 @@
-import base64
 import logging
 from collections.abc import Generator, Sequence
 from pathlib import Path
@@ -6,6 +5,7 @@ from pathlib import Path
 import pymupdf
 from litellm import ModelResponse
 
+from ....shared.image.utils.llm_image import render_llm_page_image
 from ....shared.litellm.utils.completion import complete
 from ...model.constant import (
     LLM_OCR_MAX_RESPONSE_ATTEMPTS,
@@ -86,7 +86,9 @@ class LlmOcrProvider(OcrProvider):
         page_number: int,
         ocr_config: OCRConfig,
     ) -> OcrResult:
-        image_url, bounding_box = self._render_page_image(page, ocr_config)
+        image_url, bounding_box = self._render_page_image(
+            page, ocr_config, self._config.model
+        )
         try:
             metadata = self._read_image(
                 image_url,
@@ -140,14 +142,15 @@ class LlmOcrProvider(OcrProvider):
     def _render_page_image(
         page: pymupdf.Page,
         ocr_config: OCRConfig,
+        model: str | None = None,
     ) -> tuple[str, BoundingBox]:
         with pdf_runtime():
-            pixmap = page.get_pixmap(dpi=ocr_config.ocr_dpi.value, alpha=False)
-            image_bytes = pixmap.tobytes("png")
+            image_url = render_llm_page_image(
+                page, ocr_config.ocr_dpi.value, model=model
+            )
             rect = page.rect
-        encoded_image = base64.b64encode(image_bytes).decode("ascii")
         return (
-            f"data:image/png;base64,{encoded_image}",
+            image_url,
             BoundingBox(
                 x=float(rect.x0),
                 y=float(rect.y0),

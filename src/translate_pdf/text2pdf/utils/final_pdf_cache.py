@@ -12,6 +12,7 @@ import pymupdf
 from ...ocr2pdf.model.constant import LLM_OCR_SYSTEM_PROMPT, LLM_OCR_USER_PROMPT
 from ...shared.database.utils.document_repository import sha256_file
 from ...shared.database.utils.text2pdf_repository import get_cached_pdf, save_cached_pdf
+from ...shared.image.model.constant import LLM_IMAGE_SETTINGS
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.output.model.constant import DOCUMENTS_DIRECTORY
 from ...translate.model.constant import TRANSLATION_PROMPT_VERSION
@@ -48,7 +49,7 @@ def build_final_pdf_cache_settings(
         explicit_font = Path(config.text2pdf.font_family)
         if explicit_font.is_file():
             font_paths.add(explicit_font.resolve())
-    return {
+    settings: dict[str, object] = {
         "version": FINAL_PDF_CACHE_VERSION,
         "renderer": pymupdf.VersionBind,
         "source": sha256_file(source_pdf).hex(),
@@ -72,11 +73,23 @@ def build_final_pdf_cache_settings(
             LAYOUT_PROMPT,
         ],
     }
+    if config.ocr_provider == "llm_ocr" or config.document_type.uses_visual_layout:
+        settings["image_processing"] = dict(LLM_IMAGE_SETTINGS)
+    return settings
 
 
 def hash_final_pdf_cache_settings(settings: dict[str, object]) -> str:
+    identity_settings = dict(settings)
+    ocr_settings = identity_settings.get("ocr")
+    if isinstance(ocr_settings, dict):
+        # Concurrency affects scheduling, while the full settings remain persisted.
+        identity_settings["ocr"] = {
+            key: value
+            for key, value in ocr_settings.items()
+            if key != "max_workers"
+        }
     serialized = json.dumps(
-        settings, sort_keys=True, ensure_ascii=True, separators=(",", ":")
+        identity_settings, sort_keys=True, ensure_ascii=True, separators=(",", ":")
     )
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
