@@ -3,6 +3,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
+from ...shared.litellm.model.token_usage import TokenUsage
+from ...shared.litellm.utils.token_usage import parse_token_usage
 from ..model.constant import STEP_FILE_NAME
 from ..model.metadata import (
     BoundingBox,
@@ -54,8 +56,13 @@ def write_ocr_metadata(
     success: bool,
     status: str,
     error_list: list[str],
+    token_usage: TokenUsage,
+    write_artifact: bool = True,
 ) -> tuple[Path, Ocr2PdfMetadata]:
     json_path = run_path / STEP_FILE_NAME
+    artifacts = [path.as_posix() for path in artifact_paths]
+    if write_artifact:
+        artifacts.append(json_path.as_posix())
     output = Ocr2PdfMetadata(
         run_id=run_id,
         document_id=document_id,
@@ -65,13 +72,16 @@ def write_ocr_metadata(
         needed_ocr=need_ocr,
         status=status,
         error_list=error_list,
-        artifacts=[path.as_posix() for path in [*artifact_paths, json_path]],
+        artifacts=artifacts,
+        token_usage=token_usage,
         data=metadata,
     )
-    json_path.write_text(
-        json.dumps(serialize_ocr_metadata(output), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if write_artifact:
+        json_path.write_text(
+            json.dumps(serialize_ocr_metadata(output), ensure_ascii=False, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
     return json_path, output
 
 
@@ -99,6 +109,7 @@ def serialize_ocr_metadata(metadata: Ocr2PdfMetadata) -> dict[str, object]:
         "status": metadata.status,
         "errorList": metadata.error_list,
         "artifacts": metadata.artifacts,
+        "tokenUsage": metadata.token_usage,
         "data": [
             {
                 "page": page.page,
@@ -134,6 +145,7 @@ def deserialize_ocr_metadata(value: object, run_id: int) -> Ocr2PdfMetadata:
         status=_as_str(data.get("status")),
         error_list=cast(list[str], raw_errors),
         artifacts=cast(list[str], raw_artifacts),
+        token_usage=parse_token_usage(data.get("tokenUsage")),
         data=[_deserialize_page(page) for page in raw_pages],
     )
 

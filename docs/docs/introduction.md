@@ -7,7 +7,7 @@ sidebar_position: 1
 
 # Translate PDF
 
-Translate PDF turns a digital or scanned PDF into a translated PDF. It extracts text from each page, translates the text, then places the result into a new document. For visual documents such as comics and manga, it can use a vision-capable language model to help match translated lettering to the page.
+Translate PDF turns a digital or scanned PDF into a translated PDF. It extracts text from each page, translates the text, then uses a vision-capable language model to place the result as visual lettering on the page.
 
 The application runs three steps:
 

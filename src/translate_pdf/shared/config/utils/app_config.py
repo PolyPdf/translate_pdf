@@ -14,13 +14,12 @@ from ....ocr2pdf.model.ocr_provider_type import OcrProviderType
 from ....text2pdf.model.text2pdf_config import Text2PdfConfig
 from ....translate.model.translation_provider_config import TranslationProviderConfig
 from ....translate.model.translation_provider_type import TranslationProviderType
-from ...document.model.document_type import DocumentType
 from ...litellm.model.constant import LLM_CONFIG_KEYS
 from ...litellm.model.llm_config import LlmConfig
 from ...litellm.utils.api_key import resolve_api_key
 from ..model.app_config import AppConfig
 from ..model.app_config_error import AppConfigError
-from ..model.constant import APP_CONFIG_FILE_NAME, APP_CONFIG_VERSION
+from ..model.constant import APP_CONFIG_FILE_NAME
 
 
 class _YamlModule(Protocol):
@@ -70,59 +69,71 @@ def _parse_app_config(
     _reject_unknown_keys(
         root,
         {
-            "version",
-            "no_cache",
-            "document",
-            "paths",
+            "global",
             "ocr",
             "translation",
             "text2pdf",
-            "API_KEY_LLM",
-            "document_type",
         },
         "root",
     )
 
-    version = root.get("version", APP_CONFIG_VERSION)
-    if isinstance(version, bool) or not isinstance(version, int):
-        raise TypeError("version must be an integer")
-    if version != APP_CONFIG_VERSION:
-        raise ValueError(f"version must be {APP_CONFIG_VERSION}")
-    no_cache = _read_boolean(root.get("no_cache", defaults.no_cache), "no_cache")
-    api_key_llm = resolve_api_key(root.get("API_KEY_LLM"), "API_KEY_LLM")
-    document_type = _read_enum(
-        DocumentType, root.get("document_type", defaults.document_type), "document_type"
+    global_config = _as_mapping(root.get("global", {}), "global")
+    _reject_unknown_keys(
+        global_config,
+        {"no_cache", "write_artifacts", "paths", "document", "llm"},
+        "global",
     )
-
-    document = _as_mapping(root.get("document", {}), "document")
-    _reject_unknown_keys(document, {"name"}, "document")
+    no_cache = _read_boolean(
+        global_config.get("no_cache", defaults.no_cache), "global.no_cache"
+    )
+    write_artifacts = _read_boolean(
+        global_config.get("write_artifacts", defaults.write_artifacts),
+        "global.write_artifacts",
+    )
+    raw_global_llm = global_config.get("llm", {})
+    global_llm = (
+        {}
+        if raw_global_llm is None
+        else _as_mapping(raw_global_llm, "global.llm")
+    )
+    _reject_unknown_keys(global_llm, set(LLM_CONFIG_KEYS), "global.llm")
+    document = _as_mapping(global_config.get("document", {}), "global.document")
+    _reject_unknown_keys(document, {"name"}, "global.document")
     document_name = _read_nonempty_string(
-        document.get("name", defaults.document_name), "document.name"
+        document.get("name", defaults.document_name), "global.document.name"
     )
 
-    paths = _as_mapping(root.get("paths", {}), "paths")
-    _reject_unknown_keys(paths, {"input", "output"}, "paths")
+    paths = _as_mapping(global_config.get("paths", {}), "global.paths")
+    _reject_unknown_keys(paths, {"input", "output"}, "global.paths")
     input_directory = _read_path(
-        paths.get("input", defaults.input_directory), "paths.input", base_directory
+        paths.get("input", defaults.input_directory),
+        "global.paths.input",
+        base_directory,
     )
     output_directory = _read_path(
-        paths.get("output", defaults.output_directory), "paths.output", base_directory
+        paths.get("output", defaults.output_directory),
+        "global.paths.output",
+        base_directory,
     )
 
-    ocr_provider, ocr_config = _parse_ocr(root.get("ocr", {}), defaults, api_key_llm)
+    ocr_provider, ocr_config = _parse_ocr(
+        root.get("ocr", {}), defaults, global_llm
+    )
     (
         translation_provider,
         translation_config,
         source_language,
         target_language,
-    ) = _parse_translation(root.get("translation", {}), defaults, api_key_llm)
+    ) = _parse_translation(
+        root.get("translation", {}), defaults, global_llm
+    )
     text2pdf_config = _parse_text2pdf(
         root.get("text2pdf", {}),
         defaults,
         base_directory,
         translation_config,
         ocr_config.llm_ocr.model,
-        api_key_llm,
+        global_llm,
     )
 
     return AppConfig(
@@ -130,6 +141,7 @@ def _parse_app_config(
         input_directory=input_directory,
         output_directory=output_directory,
         no_cache=no_cache,
+        write_artifacts=write_artifacts,
         ocr_provider=ocr_provider,
         ocr=ocr_config,
         text2pdf=text2pdf_config,
@@ -137,9 +149,52 @@ def _parse_app_config(
         translation=translation_config,
         source_language=source_language,
         target_language=target_language,
-        api_key_llm=api_key_llm,
-        document_type=document_type,
     )
+
+
+def summarize_app_config(config: AppConfig) -> dict[str, object]:
+    def llm_summary(llm: LlmConfig | None) -> dict[str, object] | None:
+        if llm is None:
+            return None
+        return {
+            "model": llm.model,
+            "contextWindowTokens": llm.context_window_tokens,
+            "maxOutputTokens": llm.max_output_tokens,
+        }
+
+    return {
+        "document": {
+            "name": config.document_name,
+            "sourceLanguage": config.source_language
+            or config.ocr.ocr_language.value,
+            "targetLanguage": config.target_language,
+        },
+        "paths": {
+            "input": config.input_directory.as_posix(),
+            "output": config.output_directory.as_posix(),
+        },
+        "noCache": config.no_cache,
+        "writeArtifacts": config.write_artifacts,
+        "ocr": {
+            "provider": config.ocr_provider.value,
+            "language": config.ocr.ocr_language.value,
+            "dpi": config.ocr.ocr_dpi.name.casefold(),
+            "llm": llm_summary(config.ocr.llm_ocr),
+        },
+        "translation": {
+            "provider": config.translation_provider.value,
+            **(llm_summary(config.translation) or {}),
+        },
+        "text2pdf": {
+            "llm": llm_summary(config.text2pdf.llm),
+            "layout": llm_summary(config.text2pdf.layout),
+            "fontSelection": llm_summary(config.text2pdf.font_selection),
+            "preserveStyle": config.text2pdf.preserve_style,
+            "fontFamily": config.text2pdf.font_family,
+            "fontSize": config.text2pdf.font_size,
+            "fontsDirectory": config.text2pdf.fonts_directory.as_posix(),
+        },
+    }
 
 
 def _parse_text2pdf(
@@ -148,7 +203,7 @@ def _parse_text2pdf(
     base_directory: Path,
     translation_config: TranslationProviderConfig,
     layout_model: str,
-    api_key_llm: str | None,
+    global_llm: dict[str, object],
 ) -> Text2PdfConfig:
     text2pdf = _as_mapping(raw_text2pdf, "text2pdf")
     _reject_unknown_keys(
@@ -186,11 +241,42 @@ def _parse_text2pdf(
             text2pdf["font_selection"],
             LlmConfig(model=translation_config.model),
             "text2pdf.font_selection",
-            api_key_llm,
+            global_llm=global_llm,
         )
         if text2pdf.get("font_selection") is not None
         else None
     )
+    font_selection_model = _read_optional_nonempty_string(
+        text2pdf.get("font_selection_model", config.font_selection_model),
+        "text2pdf.font_selection_model",
+    )
+    font_selection_api_base = _read_optional_nonempty_string(
+        text2pdf.get("font_selection_api_base", config.font_selection_api_base),
+        "text2pdf.font_selection_api_base",
+    )
+    if (
+        font_selection is None
+        and text2pdf.get("llm") is None
+        and global_llm
+        and (font_selection_model is not None or font_selection_api_base is not None)
+    ):
+        legacy_font_config: LlmConfig
+        if font_selection_model is None or font_selection_model == translation_config.model:
+            legacy_font_config = replace(
+                translation_config,
+                api_base=font_selection_api_base or translation_config.api_base,
+            )
+        else:
+            legacy_font_config = LlmConfig(
+                model=font_selection_model,
+                api_base=font_selection_api_base,
+            )
+        font_selection = _parse_llm_config(
+            {},
+            legacy_font_config,
+            "text2pdf.font_selection",
+            global_llm=global_llm,
+        )
     try:
         return Text2PdfConfig(
             llm=(
@@ -198,7 +284,7 @@ def _parse_text2pdf(
                     text2pdf["llm"],
                     LlmConfig(model=layout_model),
                     "text2pdf.llm",
-                    api_key_llm,
+                    global_llm=global_llm,
                 )
                 if text2pdf.get("llm") is not None
                 else None
@@ -208,7 +294,7 @@ def _parse_text2pdf(
                     text2pdf["layout"],
                     LlmConfig(model=layout_model),
                     "text2pdf.layout",
-                    api_key_llm,
+                    global_llm=global_llm,
                 )
                 if text2pdf.get("layout") is not None
                 else None
@@ -242,14 +328,8 @@ def _parse_text2pdf(
                 text2pdf.get("box_padding_rem", config.box_padding_rem),
                 "text2pdf.box_padding_rem",
             ),
-            font_selection_model=_read_optional_nonempty_string(
-                text2pdf.get("font_selection_model", config.font_selection_model),
-                "text2pdf.font_selection_model",
-            ),
-            font_selection_api_base=_read_optional_nonempty_string(
-                text2pdf.get("font_selection_api_base", config.font_selection_api_base),
-                "text2pdf.font_selection_api_base",
-            ),
+            font_selection_model=font_selection_model,
+            font_selection_api_base=font_selection_api_base,
             fonts_directory=_read_path(
                 text2pdf.get("fonts_directory", config.fonts_directory),
                 "text2pdf.fonts_directory",
@@ -261,7 +341,9 @@ def _parse_text2pdf(
 
 
 def _parse_ocr(
-    raw_ocr: object, defaults: AppConfig, api_key_llm: str | None = None
+    raw_ocr: object,
+    defaults: AppConfig,
+    global_llm: dict[str, object] | None = None,
 ) -> tuple[OcrProviderType, OCRConfig]:
     ocr = _as_mapping(raw_ocr, "ocr")
     allowed_keys = {
@@ -272,6 +354,7 @@ def _parse_ocr(
         "minimum_extracted_text_length",
         "minimum_drawing_count_for_ocr",
         "minimum_image_coverage_for_ocr",
+        "llm",
         "llm_ocr",
     }
     _reject_unknown_keys(ocr, allowed_keys, "ocr")
@@ -279,8 +362,14 @@ def _parse_ocr(
     provider = _read_enum(
         OcrProviderType, ocr.get("provider", defaults.ocr_provider), "ocr.provider"
     )
+    if "llm" in ocr and "llm_ocr" in ocr:
+        raise ValueError("use only ocr.llm; ocr.llm_ocr is the legacy name")
+    llm_key = "llm" if "llm" in ocr else "llm_ocr"
     llm_ocr_config = _parse_llm_config(
-        ocr.get("llm_ocr", {}), defaults.ocr.llm_ocr, "ocr.llm_ocr", api_key_llm
+        ocr.get(llm_key, {}),
+        defaults.ocr.llm_ocr,
+        f"ocr.{llm_key}",
+        global_llm=global_llm,
     )
     ocr_config = replace(
         defaults.ocr,
@@ -323,54 +412,87 @@ def _parse_llm_config[C: LlmConfig](
     raw_config: object,
     defaults: C,
     setting_path: str,
-    api_key_llm: str | None = None,
     *,
     extra_keys: set[str] | None = None,
+    global_llm: dict[str, object] | None = None,
 ) -> C:
-    llm = _as_mapping(raw_config, setting_path)
+    llm = {} if raw_config is None else _as_mapping(raw_config, setting_path)
+    global_values = global_llm or {}
     _reject_unknown_keys(
         llm,
         set(LLM_CONFIG_KEYS) | (extra_keys or set()),
         setting_path,
     )
     try:
+        def configured_value(key: str, fallback: object) -> object:
+            if key in global_values:
+                return global_values[key]
+            return llm.get(key, fallback)
+
+        def value_path(key: str) -> str:
+            if key in global_values:
+                return f"global.llm.{key}"
+            return f"{setting_path}.{key}"
+
+        api_key_value = (
+            global_values["API_KEY_LLM"]
+            if "API_KEY_LLM" in global_values
+            else llm.get("API_KEY_LLM", defaults.api_key)
+        )
+        api_key_path = (
+            "global.llm.API_KEY_LLM"
+            if "API_KEY_LLM" in global_values
+            else f"{setting_path}.API_KEY_LLM"
+        )
         return replace(
             defaults,
             model=_read_nonempty_string(
-                llm.get("model", defaults.model),
-                f"{setting_path}.model",
+                configured_value("model", defaults.model),
+                value_path("model"),
             ),
             api_base=_read_optional_nonempty_string(
-                llm.get("api_base", defaults.api_base),
-                f"{setting_path}.api_base",
+                configured_value("api_base", defaults.api_base),
+                value_path("api_base"),
             ),
             max_output_tokens=_read_optional_positive_integer(
-                llm.get("max_output_tokens", defaults.max_output_tokens),
-                f"{setting_path}.max_output_tokens",
+                configured_value("max_output_tokens", defaults.max_output_tokens),
+                value_path("max_output_tokens"),
             ),
             context_window_tokens=_read_optional_positive_integer(
-                llm.get("context_window_tokens", defaults.context_window_tokens),
-                f"{setting_path}.context_window_tokens",
+                configured_value("context_window_tokens", defaults.context_window_tokens),
+                value_path("context_window_tokens"),
             ),
-            api_key=resolve_api_key(
-                llm.get("API_KEY_LLM", defaults.api_key or api_key_llm),
-                f"{setting_path}.API_KEY_LLM",
-            ),
+            api_key=resolve_api_key(api_key_value, api_key_path),
         )
     except ValueError as error:
         raise ValueError(f"{setting_path} settings are invalid: {error}") from error
 
 
 def _parse_translation(
-    raw_translation: object, defaults: AppConfig, api_key_llm: str | None = None
+    raw_translation: object,
+    defaults: AppConfig,
+    global_llm: dict[str, object] | None = None,
 ) -> tuple[TranslationProviderType, TranslationProviderConfig, str | None, str]:
     translation = _as_mapping(raw_translation, "translation")
+    if "llm" in translation:
+        _reject_unknown_keys(
+            translation,
+            {"llm", "provider", "source_language", "target_language"},
+            "translation",
+        )
+        raw_llm_config = translation.get("llm")
+        llm_setting_path = "translation.llm"
+        extra_keys: set[str] = set()
+    else:
+        raw_llm_config = translation
+        llm_setting_path = "translation"
+        extra_keys = {"provider", "source_language", "target_language"}
     provider_config = _parse_llm_config(
-        translation,
+        raw_llm_config,
         defaults.translation,
-        "translation",
-        api_key_llm,
-        extra_keys={"provider", "source_language", "target_language"},
+        llm_setting_path,
+        extra_keys=extra_keys,
+        global_llm=global_llm,
     )
 
     provider = _read_enum(

@@ -54,7 +54,7 @@ def render_translated_pdf(
     config: Text2PdfConfig,
     translation_config: TranslationProviderConfig | None = None,
     *,
-    document_type: DocumentType = DocumentType.DEFAULT,
+    document_type: DocumentType = DocumentType.MANGA,
     layout_config: LlmConfig | None = None,
     on_page_plan: Callable[[int, dict[str, object]], None] | None = None,
 ) -> RenderedPdf:

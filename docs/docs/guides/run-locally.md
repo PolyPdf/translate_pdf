@@ -98,7 +98,7 @@ mkdir -p assets/input assets/output
   </TabItem>
 </Tabs>
 
-Copy a PDF into `assets/input/`. With the example config, name it `MULTIPLE_PAGE_SCANNED.pdf`. Set `document.name` in `app-config.yml` if you want to use a different filename.
+Copy a PDF into `assets/input/`. With the example config, name it `MULTIPLE_PAGE_SCANNED.pdf`. Set `global.document.name` in `app-config.yml` if you want to use a different filename.
 
 ## 3. Configure local model services
 
@@ -114,9 +114,9 @@ text2pdf:
     api_base: http://localhost:11434
 ```
 
-For `comic`, `manga`, or `manhwa`, choose a local model that supports image input.
+Visual lettering is always enabled, so choose a local model that supports image input.
 
-The default OCR provider is `rapidocr`, which uses local OCR rather than an LLM. Set `ocr.provider: llm_ocr` to have a vision model read rendered page images. Visual document types also need image-capable model support for lettering.
+The default OCR provider is `rapidocr`, which uses local OCR rather than an LLM. Set `ocr.provider: llm_ocr` to have a vision model read rendered page images. Visual lettering uses an image-capable model.
 
 ## 4. Run and review the PDF
 
@@ -146,7 +146,7 @@ uv run translate-pdf
 
 Open the PDF generated in `assets/output/` and review pages with small text, complex layouts, or visual lettering. Processing data and reusable PDF data are stored in PostgreSQL; files in the output directory are exports for use outside the app.
 
-To force every step to run instead of reusing cache entries, set `no_cache: true` in `app-config.yml` and run the command again.
+To force every step to run instead of reusing cache entries, set `global.no_cache: true` in `app-config.yml` and run the command again.
 
 ## Stop PostgreSQL
 

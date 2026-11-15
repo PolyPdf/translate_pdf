@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from ...shared.database.utils.run_repository import save_processing_run_step
+from ...shared.litellm.model.token_usage import TokenUsage
 from ...shared.write_run_metadata.model.run_metadata import StepRun
 from ...shared.write_run_metadata.utils.run_metadata import write_run_metadata
 from ..model.constant import OCR2PDF_FEATURE_NAME
@@ -20,9 +21,11 @@ def write_step_reports(
     success: bool,
     status: str,
     error_list: list[str],
+    token_usage: TokenUsage,
+    write_artifacts: bool = True,
 ) -> Ocr2PdfMetadata:
-    artifact_paths = [input_file]
-    if output_file.is_file():
+    artifact_paths = [input_file] if write_artifacts else []
+    if write_artifacts and output_file.is_file():
         artifact_paths.append(output_file)
     step_path, step_metadata = write_ocr_metadata(
         output_file.parent,
@@ -36,8 +39,10 @@ def write_step_reports(
         success,
         status,
         error_list,
+        token_usage,
+        write_artifact=write_artifacts,
     )
-    step_artifacts = [*artifact_paths, step_path]
+    step_artifacts = [*artifact_paths, step_path] if write_artifacts else []
     step: StepRun = {
         "step": OCR2PDF_FEATURE_NAME,
         "durationSeconds": duration_seconds,
@@ -45,6 +50,7 @@ def write_step_reports(
         "status": status,
         "errorList": error_list,
         "artifacts": [path.as_posix() for path in step_artifacts],
+        "tokenUsage": token_usage,
     }
     save_processing_run_step(
         run_id,
@@ -54,6 +60,7 @@ def write_step_reports(
         step["errorList"],
         step["artifacts"],
         duration_seconds=step["durationSeconds"],
+        token_usage=step["tokenUsage"],
         result=serialize_ocr_metadata(step_metadata),
     )
     write_run_metadata(run_id)

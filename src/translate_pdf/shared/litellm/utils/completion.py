@@ -1,9 +1,12 @@
+from typing import cast
+
 import litellm
 from litellm.types.llms.openai import AllMessageValues
 
 from ..model.completion_options import CompletionOptions
 from ..model.llm_config import LlmConfig
 from .payload import compact_json
+from .token_usage import CompletionResponse, record_completion_usage
 
 
 def schema_instruction(model: str, response_format: dict[str, object]) -> str:
@@ -60,6 +63,7 @@ def complete(
     )
     if not isinstance(response, litellm.ModelResponse):
         raise TypeError("The LLM provider returned an unexpected response type")
+    record_completion_usage(cast(CompletionResponse, response).usage)
     return response
 
 

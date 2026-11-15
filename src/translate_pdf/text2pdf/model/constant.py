@@ -1,5 +1,6 @@
 TEXT2PDF_FEATURE_NAME = "text2pdf"
 TEXT2PDF_FILE_SUFFIX = "_TEXT2PDF.pdf"
+TEXT2PDF_STEP_FILE_NAME = "text2pdf.json"
 FINAL_PDF_CACHE_VERSION = 6
 FINAL_PDF_CACHE_DIRECTORY = "text2pdf_cache"
 LAYOUT_IMAGE_DPI = 150
@@ -28,7 +29,6 @@ Return JSON with a placements array. Each placement contains:
   lettering only. Avoid bubble borders, panel borders, illustrations and faces.
 - fontIndex: an index present in fontIndices for EVERY span in this placement.
   fontIndices are verified glyph coverage, not style suggestions. If grouped
-  spans have no common index, split them into separate placements.
 - fontSize: a positive number in PDF points.
 - textColor and backgroundColor: #RRGGBB colors matching the original region.
 - alignment: left, center, right, or justify.
@@ -38,8 +38,8 @@ Return JSON with a placements array. Each placement contains:
 Include every supplied span ID exactly once. Group fragments in the same speech
 bubble or caption; keep distinct bubbles, panels and captions separate. All boxes
 must stay within the page. x increases rightward and y downward. Leave enough
-space for the COMPLETE translated text and padding. Keep page reading order:
-manga often reads right-to-left, manhwa typically top-to-bottom. Preserve titles,
+space for the COMPLETE translated text and padding. Preserve the source reading
+order, titles,
 sound-effect emphasis, centered dialogue and contrasting caption styles.
 
 The renderer clears eraseRegions with a SOLID backgroundColor: select small text

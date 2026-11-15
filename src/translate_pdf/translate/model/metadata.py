@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from ...ocr2pdf.model.metadata import BoundingBox
+from ...shared.litellm.model.token_usage import TokenUsage
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class TranslationMetadata:
     status: str
     error_list: list[str]
     artifacts: list[str]
+    token_usage: TokenUsage
     cached_pages: int
     translated_pages: int
     data: list[TranslatedPageMetadata]

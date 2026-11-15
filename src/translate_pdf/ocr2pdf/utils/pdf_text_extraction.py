@@ -15,6 +15,10 @@ from ...shared.database.utils.document_repository import (
     load_cached_pages,
     save_page_extraction,
 )
+from ...shared.litellm.utils.token_usage import (
+    TokenUsageCollector,
+    track_token_usage,
+)
 from ...shared.model.extraction_quality import ExtractionQuality
 from ...shared.model.page_extraction_method import PageExtractionMethod
 from ..model.llm_ocr_response_error import LlmOcrResponseError
@@ -54,6 +58,13 @@ def _extract_serial_pages(
             yield TimedPageResult(result, perf_counter() - started_at)
 
 
+def _track_page_token_usage(
+    pages: Generator[TimedPageResult], token_usage: TokenUsageCollector
+) -> Generator[TimedPageResult]:
+    with track_token_usage(token_usage):
+        yield from pages
+
+
 def _parallel_extraction_parameters(
     provider_factory: Callable[[], PageRangeOcrWorker] | None,
     missing_page_count: int,
@@ -88,10 +99,13 @@ def process_pdf_text_extraction(
     extraction_config_sha256: bytes,
     input_artifact_path: Path,
     no_cache: bool = False,
+    write_artifacts: bool = True,
+    run_log_path: Path | None = None,
 ) -> Ocr2PdfMetadata:
     started_at = perf_counter()
     page_metadata_by_number: dict[int, PageMetadata] = {}
     page_content_by_number: dict[int, str] = {}
+    token_usage = TokenUsageCollector()
     ocr_attempted = False
     logger.info(
         "PDF text extraction started input: %s output: %s",
@@ -150,6 +164,8 @@ def process_pdf_text_extraction(
                 missing_page_numbers,
                 ocr_config,
                 parallel_parameters,
+                token_usage_collector=token_usage,
+                log_file=run_log_path,
             )
             logger.info(
                 "PDF text extraction parallel workers: %s batch_pages: %s",
@@ -167,6 +183,7 @@ def process_pdf_text_extraction(
             )
             logger.info("PDF text extraction serial provider: %s", ocr_provider.name)
 
+        pages = _track_page_token_usage(pages, token_usage)
         with closing(pages):
             for timed_page in pages:
                 result = timed_page.result
@@ -217,7 +234,8 @@ def process_pdf_text_extraction(
 
         if remaining_page_numbers or len(page_content_by_number) != page_count:
             raise RuntimeError("OCR extraction did not produce all PDF pages")
-        _write_available_pages(output_file, page_content_by_number)
+        if write_artifacts:
+            _write_available_pages(output_file, page_content_by_number)
     except Exception as error:
         error_detail = (
             str(error)
@@ -231,7 +249,7 @@ def process_pdf_text_extraction(
                 "Failed to store OCR page failure error_type: %s",
                 type(persistence_error).__name__,
             )
-        if page_content_by_number:
+        if write_artifacts and page_content_by_number:
             _write_available_pages(output_file, page_content_by_number)
         duration_seconds = perf_counter() - started_at
         logger.error(
@@ -252,6 +270,8 @@ def process_pdf_text_extraction(
             success=False,
             status="ERROR",
             error_list=[error_detail],
+            token_usage=token_usage.snapshot(),
+            write_artifacts=write_artifacts,
         )
         raise
     else:
@@ -274,4 +294,6 @@ def process_pdf_text_extraction(
             success=True,
             status="OK",
             error_list=[],
+            token_usage=token_usage.snapshot(),
+            write_artifacts=write_artifacts,
         )

@@ -3,18 +3,28 @@ from pathlib import Path
 from typing import cast
 
 from ...config.database import open_connection
+from ...litellm.model.token_usage import TokenUsage
+from ...litellm.utils.token_usage import empty_token_usage, parse_token_usage
 from ...write_run_metadata.model.run_metadata import StepRun
 
 
-def create_processing_run(document_id: int, run_path: Path) -> int:
+def create_processing_run(
+    document_id: int,
+    run_path: Path,
+    app_config: dict[str, object] | None = None,
+) -> int:
     with open_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
-            INSERT INTO processing_runs (document_id, run_path)
-            VALUES (%s, %s)
+            INSERT INTO processing_runs (document_id, run_path, app_config)
+            VALUES (%s, %s, %s::jsonb)
             RETURNING id
             """,
-            (document_id, run_path.resolve().as_posix()),
+            (
+                document_id,
+                run_path.resolve().as_posix(),
+                json.dumps(app_config or {}, ensure_ascii=False),
+            ),
         )
         row = cursor.fetchone()
         if row is None:
@@ -32,6 +42,18 @@ def get_processing_run_path(run_id: int) -> Path:
         if row is None:
             raise ValueError(f"Processing run is not registered: {run_id}")
         return Path(str(row[0]))
+
+
+def get_processing_run_app_config(run_id: int) -> dict[str, object]:
+    with open_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT app_config FROM processing_runs WHERE id = %s",
+            (run_id,),
+        )
+        row = cursor.fetchone()
+        if row is None or not isinstance(row[0], dict):
+            raise ValueError(f"Processing run config is not available: {run_id}")
+        return cast(dict[str, object], row[0])
 
 
 def get_processing_run_document_path(run_id: int) -> Path:
@@ -62,6 +84,7 @@ def save_processing_run_step(
     duration_seconds: float | None = None,
     cached_pages: int | None = None,
     translated_pages: int | None = None,
+    token_usage: TokenUsage | None = None,
     result: object | None = None,
 ) -> None:
     serialized_result = (
@@ -80,9 +103,10 @@ def save_processing_run_step(
                 status,
                 error_list,
                 artifacts,
+                token_usage,
                 result
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
             ON CONFLICT (run_id, step_name) DO UPDATE SET
                 duration_seconds = EXCLUDED.duration_seconds,
                 cached_pages = EXCLUDED.cached_pages,
@@ -91,6 +115,7 @@ def save_processing_run_step(
                 status = EXCLUDED.status,
                 error_list = EXCLUDED.error_list,
                 artifacts = EXCLUDED.artifacts,
+                token_usage = EXCLUDED.token_usage,
                 result = EXCLUDED.result
             """,
             (
@@ -103,6 +128,7 @@ def save_processing_run_step(
                 status,
                 error_list,
                 artifacts,
+                json.dumps(token_usage or empty_token_usage()),
                 serialized_result,
             ),
         )
@@ -129,7 +155,7 @@ def get_processing_run_steps(run_id: int) -> list[StepRun]:
         cursor.execute(
             """
             SELECT step_name, duration_seconds, cached_pages, translated_pages,
-                   success, status, error_list, artifacts
+                   success, status, error_list, artifacts, token_usage
             FROM processing_run_steps
             WHERE run_id = %s
             ORDER BY id
@@ -144,6 +170,7 @@ def get_processing_run_steps(run_id: int) -> list[StepRun]:
                 "status": str(row[5]),
                 "errorList": _as_text_list(row[6]),
                 "artifacts": _as_text_list(row[7]),
+                "tokenUsage": parse_token_usage(row[8]),
             }
             if row[1] is not None:
                 step["durationSeconds"] = float(cast(float, row[1]))

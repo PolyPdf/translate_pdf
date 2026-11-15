@@ -13,6 +13,7 @@ from ..shared.database.utils.run_repository import (
 from ..shared.database.utils.text2pdf_repository import save_text2pdf_page_plan
 from ..shared.document.model.document_type import DocumentType
 from ..shared.litellm.model.llm_config import LlmConfig
+from ..shared.litellm.utils.token_usage import TokenUsageCollector, track_token_usage
 from ..translate.model.constant import TRANSLATION_FEATURE_NAME
 from ..translate.model.translation_provider_config import TranslationProviderConfig
 from ..translate.utils.metadata import deserialize_translation_metadata
@@ -33,13 +34,15 @@ def run_text2pdf_step(
     config: Text2PdfConfig,
     translation_config: TranslationProviderConfig | None = None,
     *,
-    document_type: DocumentType = DocumentType.DEFAULT,
+    document_type: DocumentType = DocumentType.MANGA,
     layout_config: LlmConfig | None = None,
     on_rendered_pdf: Callable[[RenderedPdf], None] | None = None,
+    write_artifacts: bool = True,
 ) -> Path:
     if translation_config is None:
         translation_config = TranslationProviderConfig()
     started_at = perf_counter()
+    token_usage = TokenUsageCollector()
     output_file: Path | None = None
     phase = "load run"
     active_llm = (
@@ -62,19 +65,20 @@ def run_text2pdf_step(
             get_processing_run_step_result(run_id, TRANSLATION_FEATURE_NAME)
         )
         phase = "render PDF"
-        rendered = render_translated_pdf(
-            source_pdf,
-            output_file,
-            ocr_metadata,
-            translation_metadata,
-            config,
-            translation_config,
-            document_type=document_type,
-            layout_config=layout_config,
-            on_page_plan=lambda number, plan: save_text2pdf_page_plan(
-                run_id, number, plan
-            ),
-        )
+        with track_token_usage(token_usage):
+            rendered = render_translated_pdf(
+                source_pdf,
+                output_file,
+                ocr_metadata,
+                translation_metadata,
+                config,
+                translation_config,
+                document_type=document_type,
+                layout_config=layout_config,
+                on_page_plan=lambda number, plan: save_text2pdf_page_plan(
+                    run_id, number, plan
+                ),
+            )
         duration_seconds = perf_counter() - started_at
         phase = "write step report"
         write_text2pdf_step_report(
@@ -89,6 +93,8 @@ def run_text2pdf_step(
                 "page_count": rendered.page_count,
                 "output_file": output_file.as_posix(),
             },
+            token_usage=token_usage.snapshot(),
+            write_artifacts=write_artifacts,
         )
         phase = "publish PDF cache"
         if on_rendered_pdf is not None:
@@ -107,6 +113,8 @@ def run_text2pdf_step(
                     "config": public_settings(config),
                     "error": failure.details,
                 },
+                token_usage=token_usage.snapshot(),
+                write_artifacts=write_artifacts,
             )
         except Exception as reporting_error:  # noqa: BLE001
             # A failed report must never replace the original processing error.

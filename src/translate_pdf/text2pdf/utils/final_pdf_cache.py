@@ -12,6 +12,7 @@ import pymupdf
 from ...ocr2pdf.model.constant import LLM_OCR_SYSTEM_PROMPT, LLM_OCR_USER_PROMPT
 from ...shared.database.utils.document_repository import sha256_file
 from ...shared.database.utils.text2pdf_repository import get_cached_pdf, save_cached_pdf
+from ...shared.document.model.document_type import DocumentType
 from ...shared.image.model.constant import LLM_IMAGE_SETTINGS
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.output.model.constant import DOCUMENTS_DIRECTORY
@@ -53,7 +54,7 @@ def build_final_pdf_cache_settings(
         "version": FINAL_PDF_CACHE_VERSION,
         "renderer": pymupdf.VersionBind,
         "source": sha256_file(source_pdf).hex(),
-        "document_type": config.document_type,
+        "document_type": DocumentType.MANGA,
         "ocr_provider": config.ocr_provider,
         "ocr": public_settings(config.ocr),
         "translation_provider": config.translation_provider,
@@ -73,8 +74,7 @@ def build_final_pdf_cache_settings(
             LAYOUT_PROMPT,
         ],
     }
-    if config.ocr_provider == "llm_ocr" or config.document_type.uses_visual_layout:
-        settings["image_processing"] = dict(LLM_IMAGE_SETTINGS)
+    settings["image_processing"] = dict(LLM_IMAGE_SETTINGS)
     return settings
 
 
@@ -148,7 +148,7 @@ def public_settings(value: object) -> object:
         return {
             field.name: public_settings(getattr(value, field.name))
             for field in fields(value)
-            if field.name not in {"api_key", "api_key_llm"}
+            if field.name != "api_key"
         }
     if isinstance(value, Path):
         return value.resolve().as_posix()

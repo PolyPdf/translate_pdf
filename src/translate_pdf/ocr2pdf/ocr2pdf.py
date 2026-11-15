@@ -15,6 +15,7 @@ from ..shared.output.utils.output import (
     get_output_file_name,
     store_document_file,
 )
+from ..shared.write_run_metadata.model.constant import RUN_LOG_FILE_NAME
 from .model.constant import OCR2PDF_FEATURE_NAME
 from .model.metadata import Ocr2PdfMetadata
 from .model.ocr_config import OCRConfig
@@ -28,8 +29,11 @@ def run_ocr2pdf_step(
     ocr_provider: OcrProvider,
     *,
     no_cache: bool = False,
+    write_artifacts: bool = True,
+    run_path: Path | None = None,
+    app_config_summary: dict[str, object] | None = None,
 ) -> Ocr2PdfMetadata:
-    run_path = generate_run_path(file_context.output_path)
+    active_run_path = run_path or generate_run_path(file_context.output_path)
     input_file = file_context.input_file_path
     if not input_file.is_file():
         raise FileNotFoundError(f"Input file does not exist: {input_file}")
@@ -79,11 +83,12 @@ def run_ocr2pdf_step(
         ocr_config,
     )
     output_file = get_output_file_name(
-        run_path,
+        active_run_path,
         OCR2PDF_FEATURE_NAME,
         file_context.name,
+        create_parent=write_artifacts,
     )
-    run_id = create_processing_run(document.id, run_path)
+    run_id = create_processing_run(document.id, active_run_path, app_config_summary)
     return process_pdf_text_extraction(
         cached_file,
         output_file,
@@ -94,4 +99,6 @@ def run_ocr2pdf_step(
         extraction_config_sha256=extraction_config_sha256,
         input_artifact_path=cached_file,
         no_cache=no_cache,
+        write_artifacts=write_artifacts,
+        run_log_path=active_run_path / RUN_LOG_FILE_NAME,
     )

@@ -22,6 +22,7 @@ from ..shared.database.utils.translation_repository import (
     save_translation,
 )
 from ..shared.litellm.utils.payload import compact_json
+from ..shared.litellm.utils.token_usage import TokenUsageCollector, track_token_usage
 from ..shared.model.extraction_quality import ExtractionQuality
 from ..shared.model.processing_status import ProcessingStatus
 from ..shared.model.translation import TranslationSpan
@@ -412,6 +413,37 @@ def run_translate_step(
     context_window_tokens: int | None = None,
     max_output_tokens: int | None = None,
     no_cache: bool = False,
+    write_artifacts: bool = True,
+) -> TranslationMetadata:
+    with track_token_usage() as token_usage:
+        return _run_translate_step(
+            run_id,
+            source_language,
+            target_language,
+            provider=provider,
+            model=model,
+            api_base=api_base,
+            context_window_tokens=context_window_tokens,
+            max_output_tokens=max_output_tokens,
+            no_cache=no_cache,
+            write_artifacts=write_artifacts,
+            token_usage=token_usage,
+        )
+
+
+def _run_translate_step(
+    run_id: int,
+    source_language: str,
+    target_language: str,
+    *,
+    provider: TranslationProvider | None = None,
+    model: str = DEFAULT_TRANSLATION_MODEL,
+    api_base: str | None = None,
+    context_window_tokens: int | None = None,
+    max_output_tokens: int | None = None,
+    no_cache: bool = False,
+    write_artifacts: bool,
+    token_usage: TokenUsageCollector,
 ) -> TranslationMetadata:
     translation_provider = provider or TranslationProviderFactory.create(
         TranslationProviderType.LITELLM,
@@ -561,6 +593,8 @@ def run_translate_step(
             cached_pages,
             translated_pages,
             pages,
+            write_artifact=write_artifacts,
+            token_usage=token_usage.snapshot(),
         )
     except Exception as error:
         failure_detail = (
@@ -576,6 +610,8 @@ def run_translate_step(
             [failure_detail],
             cached_pages,
             translated_pages,
+            token_usage=token_usage.snapshot(),
+            write_artifacts=write_artifacts,
         )
         raise
     write_translation_step_report(
@@ -587,6 +623,8 @@ def run_translate_step(
         result.cached_pages,
         result.translated_pages,
         result=result,
+        token_usage=token_usage.snapshot(),
+        write_artifacts=write_artifacts,
     )
     logger.info(
         "Translation completed pages: %s cached_pages: %s translated_pages: %s "

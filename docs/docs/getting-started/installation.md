@@ -203,7 +203,7 @@ uv run translate-pdf
   </TabItem>
 </Tabs>
 
-The translated PDF is written to `assets/output`. If the config names a different document, the input file must be named `<document.name>.pdf` in the configured input directory.
+The translated PDF is written to `assets/output`. If the config names a different document, the input file must be named `<global.document.name>.pdf` in `global.paths.input`.
 
 ## Docusaurus documentation site
 

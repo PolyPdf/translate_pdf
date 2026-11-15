@@ -22,39 +22,54 @@ Reference the variable in YAML instead of putting the secret in the config:
 ```yaml
 translation:
   provider: litellm
-  model: openai/gpt-4.1
-  API_KEY_LLM: ${OPENAI_API_KEY}
+  llm:
+    model: openai/gpt-6-luna
+    API_KEY_LLM: ${OPENAI_API_KEY}
   source_language: jpn
   target_language: eng
 ```
 
 `.env` is ignored by Git. Do not commit API keys. Shell environment variables take precedence over values loaded from `.env`.
 
+## Set a global model and key
+
+Use `global.llm` to apply shared LLM settings to every step:
+
+```yaml
+global:
+  llm:
+    model: openai/gpt-6-luna
+    API_KEY_LLM: ${OPENAI_API_KEY}
+```
+
+Each field present in `global.llm` overrides that field in OCR, translation, and lettering configuration. Other local fields such as `api_base` and token limits continue to apply when they are not set globally. Global `model` and `API_KEY_LLM` values therefore take precedence over per-step values.
+
 ## Configure each step
 
-Set the model and key in the step that should use it:
+Use an `llm` block for each step's local settings. Step values apply when the corresponding field is not set globally:
 
 ```yaml
 ocr:
   provider: llm_ocr
-  llm_ocr:
-    model: openai/gpt-4.1
+  llm:
+    model: openai/gpt-6-luna
     API_KEY_LLM: ${OPENAI_API_KEY}
 
 translation:
   provider: litellm
-  model: anthropic/claude-sonnet-5-5
-  API_KEY_LLM: ${ANTHROPIC_API_KEY}
+  llm:
+    model: anthropic/claude-sonnet-5-5
+    API_KEY_LLM: ${ANTHROPIC_API_KEY}
 
 text2pdf:
   llm:
-    model: openai/gpt-4.1
+    model: openai/gpt-6-luna
     API_KEY_LLM: ${OPENAI_API_KEY}
 ```
 
-The `text2pdf.llm` setting is used for visual layout and font decisions. A vision-capable model is required when `document_type` is `comic`, `manga`, or `manhwa`, and when `ocr.provider` is `llm_ocr`. Ordinary text translation only needs a model that supports text input.
+The `text2pdf.llm` setting is used for visual layout and font decisions. Visual lettering is always enabled and requires a vision-capable model. LLM OCR also requires image input when `ocr.provider` is `llm_ocr`. Ordinary text translation only needs a model that supports text input.
 
-The top-level `API_KEY_LLM` setting can provide a shared key. A step-level `API_KEY_LLM` overrides it, which is useful when steps use different providers. If the key is `null` or omitted, LiteLLM can use the provider's standard environment variable.
+`global.llm.API_KEY_LLM` has priority over every step-level key, including an explicitly configured local key. If no global or local key is configured, LiteLLM can use the provider's standard environment variable. See [LiteLLM's provider list](https://docs.litellm.ai/docs/providers) for the model names and provider settings supported by LiteLLM.
 
 ## Custom endpoints and limits
 
@@ -62,11 +77,12 @@ Use `api_base` when your provider uses a compatible custom endpoint, gateway, or
 
 ```yaml
 translation:
-  model: openai/my-compatible-model
-  API_KEY_LLM: ${OPENAI_API_KEY}
-  api_base: https://llm-gateway.example.net/v1
-  context_window_tokens: 32000
-  max_output_tokens: 4096
+  llm:
+    model: openai/my-compatible-model
+    API_KEY_LLM: ${OPENAI_API_KEY}
+    api_base: https://llm-gateway.example.net/v1
+    context_window_tokens: 32000
+    max_output_tokens: 4096
 ```
 
 `context_window_tokens` and `max_output_tokens` are optional provider limits. Leave them `null` to use the provider defaults. If you set both, the context window must be larger than the output limit so input text has room. Use a vision-capable model for any step that receives page images.

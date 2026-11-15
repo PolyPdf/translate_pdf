@@ -3,6 +3,8 @@ from pathlib import Path
 from typing import cast
 
 from ...ocr2pdf.model.metadata import BoundingBox
+from ...shared.litellm.model.token_usage import TokenUsage
+from ...shared.litellm.utils.token_usage import parse_token_usage
 from ...shared.output.model.constant import ARTIFACTS_DIRECTORY
 from ..model.constant import TRANSLATION_FEATURE_NAME, TRANSLATION_FILE_NAME
 from ..model.metadata import (
@@ -31,6 +33,9 @@ def write_translation_metadata(
     cached_pages: int,
     translated_pages: int,
     pages: list[TranslatedPageMetadata],
+    *,
+    write_artifact: bool = True,
+    token_usage: TokenUsage,
 ) -> TranslationMetadata:
     result = TranslationMetadata(
         model=model,
@@ -40,17 +45,19 @@ def write_translation_metadata(
         success=True,
         status="OK",
         error_list=[],
-        artifacts=[output_file.as_posix()],
+        artifacts=[output_file.as_posix()] if write_artifact else [],
+        token_usage=token_usage,
         cached_pages=cached_pages,
         translated_pages=translated_pages,
         data=pages,
     )
-    payload = serialize_translation_metadata(result)
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    output_file.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if write_artifact:
+        payload = serialize_translation_metadata(result)
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     return result
 
 
@@ -66,6 +73,7 @@ def serialize_translation_metadata(
         "status": result.status,
         "errorList": result.error_list,
         "artifacts": result.artifacts,
+        "tokenUsage": result.token_usage,
         "cachedPages": result.cached_pages,
         "translatedPages": result.translated_pages,
         "data": [
@@ -119,6 +127,7 @@ def deserialize_translation_metadata(value: object) -> TranslationMetadata:
         status=_as_metadata_string(metadata.get("status")),
         error_list=cast(list[str], raw_errors),
         artifacts=cast(list[str], raw_artifacts),
+        token_usage=parse_token_usage(metadata.get("tokenUsage")),
         cached_pages=_as_metadata_integer(metadata.get("cachedPages")),
         translated_pages=_as_metadata_integer(metadata.get("translatedPages")),
         data=[_deserialize_translation_page(page) for page in raw_pages],

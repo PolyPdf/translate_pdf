@@ -6,11 +6,11 @@ sidebar_position: 2
 
 # Configuration
 
-The app reads `app-config.yml` from the current working directory. Start with the repository's `app-config.example.yml`. The current config version is `1`; unknown or misspelled properties are rejected.
+The app reads `app-config.yml` from the current working directory. Start with the repository's `app-config.example.yml`. The YAML format has no version field; unknown or misspelled properties are rejected.
 
 Relative paths are resolved from the directory containing `app-config.yml`. A `.env` file beside the config is loaded automatically, and shell environment variables take precedence. Database connection settings belong in `.env`, not in `app-config.yml`.
 
-The sections below document every property accepted by the current config parser. Commented examples for future settings in `app-config.example.yml` are not active properties yet.
+The sections below document every property accepted by the current config parser.
 
 Use one value from each options table. The defaults describe what the app uses when a property is omitted.
 
@@ -19,18 +19,14 @@ Use one value from each options table. The defaults describe what the app uses w
 Copy this local example into `app-config.yml` at the repository root. It uses Ollama at `http://localhost:11434` for translation and lettering, plus RapidOCR for scanned text. Make sure Ollama is running and has the named models available. To use a hosted provider, see [Using external LLMs](guides/external-llms.md).
 
 ```yaml
-version: 1
-no_cache: false
-document_type: default
-API_KEY_LLM: null
-
-document:
-  name: MULTIPLE_PAGE_SCANNED
-
-paths:
-  input: assets/input
-  output: assets/output
-
+global:
+  no_cache: false
+  write_artifacts: true
+  document:
+    name: MULTIPLE_PAGE_SCANNED
+  paths:
+    input: assets/input
+    output: assets/output
 ocr:
   provider: rapidocr
   language: jpn
@@ -39,7 +35,7 @@ ocr:
   minimum_extracted_text_length: 3
   minimum_drawing_count_for_ocr: 100
   minimum_image_coverage_for_ocr: 0.5
-  llm_ocr:
+  llm:
     model: ollama_chat/gemma4:12b
     API_KEY_LLM: null
     api_base: http://localhost:11434
@@ -48,11 +44,12 @@ ocr:
 
 translation:
   provider: litellm
-  model: ollama_chat/translategemma:12b
-  API_KEY_LLM: null
-  api_base: http://localhost:11434
-  context_window_tokens: null
-  max_output_tokens: null
+  llm:
+    model: ollama_chat/translategemma:12b
+    API_KEY_LLM: null
+    api_base: http://localhost:11434
+    context_window_tokens: null
+    max_output_tokens: null
   source_language: jpn
   target_language: eng
 
@@ -77,13 +74,11 @@ text2pdf:
   fonts_directory: fonts
 ```
 
-## Root properties
+## Global properties
 
-### version
+`global` contains settings shared by the whole run: cache behavior, artifact writing, document name, input/output paths, and optional LLM overrides.
 
-Integer config format version. The current and only accepted value is `1`; it may be omitted when using version 1.
-
-### no_cache
+### global.no_cache
 
 **Default:** `false`
 
@@ -92,51 +87,45 @@ Integer config format version. The current and only accepted value is `1`; it ma
 | `false` | Reuse matching cached results when available. |
 | `true` | Run OCR, translation, and rendering again. Refresh the completed-PDF cache after a successful run. |
 
-### document_type
+### global.write_artifacts
 
-**Default:** `default`
-
-| Value | Document type | Lettering mode |
-| --- | --- | --- |
-| `default` | General PDF | Standard text placement |
-| `book` | Book or text document | Standard text placement |
-| `comic` | Comic | Visual lettering |
-| `manga` | Manga | Visual lettering |
-| `manhwa` | Manhwa | Visual lettering |
-
-Visual lettering uses page imagery and requires a model that accepts image input.
-
-### API_KEY_LLM
-
-**Default:** `null`
-
-Shared credential for LLM settings that do not provide their own key.
+**Default:** `true`
 
 | Value | Behavior |
 | --- | --- |
-| `null` or omitted | No shared key. LiteLLM can use the provider's standard environment variable. |
-| `${VARIABLE}` | Read the key from `.env` or the shell environment, for example `${OPENAI_API_KEY}`. The variable must be set and non-empty. |
-| Non-empty string | Use the string directly as the key. Prefer an environment variable reference to keep secrets out of YAML. |
+| `true` | Write the OCR text and JSON reports, translation JSON, and text-to-PDF JSON report. |
+| `false` | Skip those auxiliary step artifacts. The final translated PDF, `run.json`, and `run.log` are still written. Step results and token usage remain in PostgreSQL. |
 
-Individual LLM settings can override the shared value; see [LLM properties](#llm-properties).
+This setting controls optional output files; it does not disable database persistence or the final PDF.
 
-## document properties
+Rendering always uses visual lettering. Choose a model that accepts page images.
 
-### document.name
+### global.document.name
 
 PDF filename without the `.pdf` extension. Defaults to `MULTIPLE_PAGE_SCANNED`; with the default input folder, the app reads `assets/input/MULTIPLE_PAGE_SCANNED.pdf`.
 
-## paths properties
+### global.paths.input
 
-### paths.input
+Input directory. Defaults to `assets/input`. The PDF filename is formed from `global.document.name` plus `.pdf`.
 
-Input directory. Defaults to `assets/input`. The PDF filename is formed from `document.name` plus `.pdf`.
-
-### paths.output
+### global.paths.output
 
 Output directory for the translated PDF. Defaults to `assets/output`.
 
-Both values accept absolute paths or paths relative to the config file's directory. `paths` accepts only `input` and `output`.
+Both paths accept absolute paths or paths relative to the config file's directory. `global.paths` accepts only `input` and `output`.
+
+### global.llm
+
+Optional shared LLM configuration. Any field provided here overrides the same field in every LLM configuration, including OCR, translation, and text rendering. Fields omitted here continue to use their local value or default. For example:
+
+```yaml
+global:
+  llm:
+    model: openai/gpt-6-luna
+    API_KEY_LLM: ${API_KEY_LLM}
+```
+
+The supported fields are the [LLM properties](#llm-properties). Values set here override the matching fields in every per-step LLM configuration.
 
 ## ocr properties
 
@@ -150,9 +139,9 @@ Both values accept absolute paths or paths relative to the config file's directo
 | `rapidtess` | PyMuPDF4LLM extraction with RapidTess when OCR is needed. |
 | `pymupdf` | PyMuPDF text extraction with OCR when needed. |
 | `pymupdf4llm` | PyMuPDF4LLM layout extraction with Tesseract OCR when needed. |
-| `llm_ocr` | A vision LLM reads rendered page images using `ocr.llm_ocr`. |
+| `llm_ocr` | LiteLLM sends rendered page images to the configured vision model. See the [LiteLLM provider list](https://docs.litellm.ai/docs/providers) for provider prefixes and configuration details. |
 
-The `llm_ocr` option requires an image-capable model configured under `ocr.llm_ocr`, if the boundingBox evaluation fails with an LLM it will fallback on rapidocr.
+The `llm_ocr` option requires an image-capable model configured under `ocr.llm`. Model names and provider settings follow [LiteLLM's provider configuration](https://docs.litellm.ai/docs/providers). If bounding-box evaluation fails with the LLM, OCR falls back to RapidOCR.
 
 ### ocr.language
 
@@ -198,9 +187,11 @@ Non-negative integer; defaults to `100`. OCR is forced when a page contains at l
 
 Number from `0` to `1`; defaults to `0.5`. On a page with fewer native characters than `ocr.minimum_extracted_text_length`, OCR is used when an image covers at least this fraction of the page. For example, `0.5` means an image covers half the page area.
 
-### ocr.llm_ocr
+### ocr.llm
 
-LLM settings for the `llm_ocr` provider. The model must accept image input. Its available properties are described under [LLM properties](#llm-properties).
+LLM settings for the `llm_ocr` provider. The model must accept image input and use a model name and provider configuration supported by [LiteLLM](https://docs.litellm.ai/docs/providers). Its available properties are described under [LLM properties](#llm-properties).
+
+Use `ocr.llm` for new configs. The former `ocr.llm_ocr` name is still accepted for existing configs, but do not set both names.
 
 ## translation properties
 
@@ -226,7 +217,8 @@ The database includes these target language tags:
 
 Register other target tags in the database before using them.
 
-`translation` also accepts the [LLM properties](#llm-properties).
+`translation.llm` accepts the [LLM properties](#llm-properties).
+For existing configs, translation LLM properties may also remain directly under `translation`.
 
 ## LLM properties
 
@@ -234,8 +226,8 @@ These properties are shared by the following LLM configuration objects:
 
 | Config location | Purpose |
 | --- | --- |
-| `ocr.llm_ocr` | Read page images when `ocr.provider` is `llm_ocr`. |
-| `translation` | Translate extracted text. |
+| `ocr.llm` | Read page images when `ocr.provider` is `llm_ocr`. |
+| `translation.llm` | Translate extracted text. |
 | `text2pdf.llm` | Shared model for lettering layout and font decisions. |
 | `text2pdf.layout` | Override the model for visual layout. |
 | `text2pdf.font_selection` | Override the model for font recommendations. |
@@ -246,11 +238,11 @@ LiteLLM model identifier. Use the provider's expected prefix, for example `opena
 
 | Config location | Default model |
 | --- | --- |
-| `ocr.llm_ocr` | `ollama_chat/gemma4:12b` |
-| `translation` | `ollama_chat/translategemma:12b` |
-| `text2pdf.llm` | The configured `ocr.llm_ocr.model` |
-| `text2pdf.layout` | The configured `ocr.llm_ocr.model` |
-| `text2pdf.font_selection` | The configured `translation.model` |
+| `ocr.llm` | `ollama_chat/gemma4:12b` |
+| `translation.llm` | `ollama_chat/translategemma:12b` |
+| `text2pdf.llm` | The configured `ocr.llm.model` |
+| `text2pdf.layout` | The configured `ocr.llm.model` |
+| `text2pdf.font_selection` | The configured `translation.llm.model` |
 
 Omitting an optional `text2pdf` LLM object, or setting it to `null`, uses the fallbacks described in its property section below.
 
@@ -260,8 +252,8 @@ Optional key for this specific LLM setting.
 
 | Value | Behavior |
 | --- | --- |
-| Omitted | Inherit the root `API_KEY_LLM`. |
-| `null` | Skip the shared key and let LiteLLM use the provider's standard environment variable. |
+| Omitted | Use `global.llm.API_KEY_LLM` when set; otherwise LiteLLM can use the provider's standard environment variable. |
+| `null` | Let LiteLLM use the provider's standard environment variable when no global key is set. A global key overrides this value. |
 | `${VARIABLE}` | Read a separate key from the environment, for example `${ANTHROPIC_API_KEY}`. An unset or empty variable is a configuration error. |
 | Non-empty string | Use the string directly as this setting's key. |
 
@@ -289,7 +281,7 @@ Optional positive integer output limit. Defaults to `null`, which leaves the lim
 
 ### text2pdf.llm
 
-Optional shared LLM configuration for lettering layout and font decisions. For visual document types, choose a model that supports images. If omitted, the relevant rendering tasks use their normal translation/OCR model fallbacks. The `app-config.example.yml` explicitly selects a DeepSeek model here.
+Optional shared LLM configuration for lettering layout and font decisions. Visual lettering is always active, so choose a model that supports images. If omitted, the relevant rendering tasks use their normal translation/OCR model fallbacks. Values in `global.llm` override matching values here.
 
 ### text2pdf.layout
 
