@@ -2,7 +2,9 @@
 
 > This README goes through the translate-pdf library i highly recommend using the API* instead, this is for a more personalized run and tweaks
 
-Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM, and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work.
+Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM (Local & Paid models) and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings
+
+Cache metadata are persisted in PostgreSQL so a later run can reuse completed work to reduce token usage.
 
 ## Run
 

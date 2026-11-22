@@ -31,10 +31,10 @@ def test_output_paths_and_write_only_document_cache(tmp_path: Path, monkeypatch:
 
 
 def test_final_pdf_cache_key_settings_and_public_projection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     source_pdf = tmp_path / "input.pdf"
-    source_pdf.write_bytes(b"source pdf")
+    source_pdf.write_bytes(pdf_content)
     font_file = tmp_path / "font.ttf"
     font_file.write_bytes(b"font data")
     config = AppConfig()
@@ -67,6 +67,7 @@ def test_final_pdf_cache_key_settings_and_public_projection(
     assert final_pdf_cache.hash_final_pdf_cache_settings(with_workers) == final_pdf_cache.hash_final_pdf_cache_settings(without_workers)
     assert final_pdf_cache.hash_final_pdf_cache_settings({"ocr": None})
     assert final_pdf_cache.public_settings(config.text2pdf.llm) is None
+    assert final_pdf_cache.public_settings(("first", "second")) == ["first", "second"]
     assert final_pdf_cache.public_settings(config.text2pdf).get("font_family") == str(font_file)
     assert "api_key" not in final_pdf_cache.public_settings(config.translation)
     with pytest.raises(TypeError):

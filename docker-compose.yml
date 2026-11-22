@@ -11,6 +11,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
       APP_USER: ${APP_USER:?APP_USER is required}
       APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
+      DEV_MODE: ${DEV_MODE:-False}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
 #    [!] - Dev only
     ports:

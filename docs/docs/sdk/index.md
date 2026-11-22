@@ -98,4 +98,4 @@ print(f"Translated PDF: {translated_pdf}")
 
 The OCR step creates the run and returns its ID. Pass that ID to the translation and rendering steps so they use the same persisted results. The rendered PDF path is returned by `run_text2pdf_step`.
 
-The sample omits exception handling and result-status checks. Add those to an application that needs to recover from provider, database, or document errors. The `translate-pdf` command also performs a completed-PDF cache check before starting the steps.
+The sample omits exception handling and result-status checks. See [Errors to catch](./errors.md) before using it in an application that needs to recover from provider, database, or document errors. The `translate-pdf` command also performs a completed-PDF cache check before starting the steps.

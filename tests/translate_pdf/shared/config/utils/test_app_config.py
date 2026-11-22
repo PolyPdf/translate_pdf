@@ -81,6 +81,30 @@ def test_parse_config_defaults_overrides_and_global_llm(tmp_path: Path) -> None:
     assert app_config.summarize_app_config(app_config._parse_app_config(None))["document"]["sourceLanguage"]
 
 
+def test_end2end_configuration_paths_selection_judge_and_validation() -> None:
+    config = app_config._parse_app_config(
+        {
+            "end2end": {
+                "paths": {
+                    "manifest": "src/translate_pdf/end2end/samples/suite.json",
+                    "results": "data/end2end",
+                },
+                "final_language": "fra",
+                "cases": ["case-a", "case-b"],
+                "judge": {"model": "ollama_chat/gemma3:4b"},
+            }
+        }
+    )
+    assert config.end2end.final_language == "fra"
+    assert config.end2end.cases == ("case-a", "case-b")
+    assert config.end2end.manifest.is_absolute()
+    assert config.end2end.results_directory.parts[-2:] == ("data", "end2end")
+    assert config.end2end.judge is not None
+    for cases in ([], {}, "case"):
+        with pytest.raises(ValueError, match="non-empty list or null"):
+            app_config._parse_app_config({"end2end": {"cases": cases}})
+
+
 def test_parse_legacy_and_current_configuration_forms() -> None:
     defaults = app_config.AppConfig.defaults()
     provider, ocr = app_config._parse_ocr(

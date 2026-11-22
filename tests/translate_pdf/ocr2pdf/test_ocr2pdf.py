@@ -97,10 +97,10 @@ def test_missing_input_is_rejected(tmp_path: Path) -> None:
 
 
 def test_new_document_uses_provider_page_count_and_creates_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     input_file = tmp_path / "source.pdf"
-    input_file.touch()
+    input_file.write_bytes(pdf_content)
     context = FileContext.from_name("source", input_file, tmp_path / "out")
     calls = _patch_common(monkeypatch, registered=_document(input_file))
 
@@ -121,10 +121,13 @@ def test_new_document_uses_provider_page_count_and_creates_run(
 
 @pytest.mark.parametrize("provider_pages", [None, 0])
 def test_new_document_falls_back_to_pdf_page_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider_pages: int | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_pages: int | None,
+    pdf_content: bytes,
 ) -> None:
     input_file = tmp_path / "source.pdf"
-    input_file.touch()
+    input_file.write_bytes(pdf_content)
     calls = _patch_common(monkeypatch, registered=_document(input_file))
 
     ocr2pdf.run_ocr2pdf_step(
@@ -138,12 +141,12 @@ def test_new_document_falls_back_to_pdf_page_count(
 
 
 def test_valid_cached_document_is_used_when_already_at_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     cached_file = tmp_path / "cache.pdf"
     cached_file.touch()
     input_file = tmp_path / "source.pdf"
-    input_file.touch()
+    input_file.write_bytes(pdf_content)
     existing = _document(cached_file, page_count=8)
     calls = _patch_common(monkeypatch, existing=existing, registered=existing)
     monkeypatch.setattr(ocr2pdf, "get_document_file_path", lambda *_: cached_file)
@@ -160,12 +163,12 @@ def test_valid_cached_document_is_used_when_already_at_target(
 
 
 def test_valid_cached_document_is_copied_to_target_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     cached_file = tmp_path / "cache.pdf"
     cached_file.touch()
     input_file = tmp_path / "source.pdf"
-    input_file.touch()
+    input_file.write_bytes(pdf_content)
     existing = _document(cached_file, page_count=8)
     calls = _patch_common(monkeypatch, existing=existing, registered=existing)
     target_file = tmp_path / "target-cache.pdf"
@@ -182,12 +185,12 @@ def test_valid_cached_document_is_copied_to_target_cache(
 
 
 def test_invalid_cached_document_is_replaced_and_missing_registration_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     cached_file = tmp_path / "stale.pdf"
     cached_file.touch()
     input_file = tmp_path / "source.pdf"
-    input_file.touch()
+    input_file.write_bytes(pdf_content)
     calls = _patch_common(monkeypatch, existing=_document(cached_file), registered=None)
     digests = iter([b"digest", b"stale-digest"])
     monkeypatch.setattr(ocr2pdf, "sha256_file", lambda _: next(digests))

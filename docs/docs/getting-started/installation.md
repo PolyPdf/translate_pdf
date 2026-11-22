@@ -88,6 +88,7 @@ The database settings are:
 | `APP_USER`, `APP_PASSWORD` | Application account created for the Python app; both are required by Compose. |
 | `DB_HOST`, `DB_PORT` | Address used by the Python app. Defaults are `localhost` and `5432`. |
 | `POSTGRES_DATA_DIR` | Host folder for database files; defaults to `./data/db-data`. |
+| `DEV_MODE` | Defaults to `False` in Compose. Set to `True` in `.env` to enable [end-to-end benchmarks](../guides/end-to-end.md) and create their tables during database initialization. |
 
 ## 3. Start PostgreSQL
 
@@ -176,6 +177,8 @@ mkdir -p assets/input assets/output
 </Tabs>
 
 To choose a different filename or folder, see [Configuration](../configuration.md).
+
+Inputs must have a `.pdf` extension, a PDF header, and a final `%%EOF` marker. PyMuPDF checks the detected format, format metadata, and page structure before cache lookup or OCR. The app rejects empty files, PDFs that require a password, and PDFs that the parser has to repair. Title and author metadata are optional.
 
 ## 6. Run the app
 

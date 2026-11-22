@@ -1,5 +1,6 @@
 import runpy
 from pathlib import Path
+from unittest.mock import Mock
 
 import psycopg2
 import pytest
@@ -138,6 +139,35 @@ def test_final_cache_prepare_failure_writes_failed_run_metadata(
 
     assert application.main() == 1
     assert calls["events"] == ["initial", "failed"]
+
+
+def test_main_rejects_invalid_pdf_before_cache_lookup_or_ocr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = AppConfig(document_name="renamed", input_directory=tmp_path)
+    run_path = tmp_path / "run"
+    run_path.mkdir()
+    (tmp_path / "renamed.pdf").write_bytes(b"private text in a file named PDF")
+    monkeypatch.setattr(application, "configure_logging", lambda *args: None)
+    monkeypatch.setattr(application, "load_app_config", lambda: config)
+    monkeypatch.setattr(application, "generate_run_path", lambda _: run_path)
+    report_failure = Mock()
+    lookup_cache = Mock()
+    run_ocr = Mock()
+    monkeypatch.setattr(application, "write_failed_run_metadata", report_failure)
+    monkeypatch.setattr(application, "find_cached_final_pdf", lookup_cache)
+    monkeypatch.setattr(application, "run_ocr2pdf_step", run_ocr)
+
+    assert application.main() == 1
+
+    reason = "Input file has an invalid PDF signature"
+    report_failure.assert_called_once_with(
+        run_path, application.summarize_app_config(config), [reason]
+    )
+    lookup_cache.assert_not_called()
+    run_ocr.assert_not_called()
+    assert f"Input PDF rejected: {reason}" in caplog.messages
+    assert "private text" not in caplog.text
 
 
 def test_no_cache_skips_lookup_and_changed_settings_skip_pdf_cache(

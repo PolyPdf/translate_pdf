@@ -7,6 +7,8 @@ from typing import Protocol, cast
 
 from dotenv import load_dotenv
 
+from ....end2end.model.constant import PROJECT_ROOT
+from ....end2end.model.end2end_config import End2EndConfig
 from ....ocr2pdf.model.ocr_config import OCRConfig
 from ....ocr2pdf.model.ocr_dpi import OCRDpi
 from ....ocr2pdf.model.ocr_language import OCRLanguage
@@ -73,6 +75,7 @@ def _parse_app_config(
             "ocr",
             "translation",
             "text2pdf",
+            "end2end",
         },
         "root",
     )
@@ -92,9 +95,7 @@ def _parse_app_config(
     )
     raw_global_llm = global_config.get("llm", {})
     global_llm = (
-        {}
-        if raw_global_llm is None
-        else _as_mapping(raw_global_llm, "global.llm")
+        {} if raw_global_llm is None else _as_mapping(raw_global_llm, "global.llm")
     )
     _reject_unknown_keys(global_llm, set(LLM_CONFIG_KEYS), "global.llm")
     document = _as_mapping(global_config.get("document", {}), "global.document")
@@ -116,17 +117,13 @@ def _parse_app_config(
         base_directory,
     )
 
-    ocr_provider, ocr_config = _parse_ocr(
-        root.get("ocr", {}), defaults, global_llm
-    )
+    ocr_provider, ocr_config = _parse_ocr(root.get("ocr", {}), defaults, global_llm)
     (
         translation_provider,
         translation_config,
         source_language,
         target_language,
-    ) = _parse_translation(
-        root.get("translation", {}), defaults, global_llm
-    )
+    ) = _parse_translation(root.get("translation", {}), defaults, global_llm)
     text2pdf_config = _parse_text2pdf(
         root.get("text2pdf", {}),
         defaults,
@@ -149,6 +146,73 @@ def _parse_app_config(
         translation=translation_config,
         source_language=source_language,
         target_language=target_language,
+        end2end=_parse_end2end(root.get("end2end", {})),
+    )
+
+
+def _parse_end2end(raw: object) -> End2EndConfig:
+    values = _as_mapping(raw, "end2end")
+    _reject_unknown_keys(
+        values,
+        {
+            "paths",
+            "final_language",
+            "file",
+            "cases",
+            "repetitions",
+            "minimum_score",
+            "maximum_drop",
+            "baseline_suite_id",
+            "judge",
+        },
+        "end2end",
+    )
+    defaults = End2EndConfig()
+    paths = _as_mapping(values.get("paths", {}), "end2end.paths")
+    _reject_unknown_keys(paths, {"manifest", "results"}, "end2end.paths")
+    raw_cases = values.get("cases")
+    cases: tuple[str, ...] | None = None
+    if raw_cases is not None:
+        if not isinstance(raw_cases, list) or not raw_cases:
+            raise ValueError("end2end.cases must be a non-empty list or null")
+        cases = tuple(
+            _read_nonempty_string(item, "end2end.cases") for item in raw_cases
+        )
+    judge = values.get("judge")
+    return End2EndConfig(
+        manifest=_read_path(
+            paths.get("manifest", defaults.manifest),
+            "end2end.paths.manifest",
+            PROJECT_ROOT,
+        ),
+        results_directory=_read_path(
+            paths.get("results", defaults.results_directory),
+            "end2end.paths.results",
+            PROJECT_ROOT,
+        ),
+        final_language=_read_language_tag(
+            values.get("final_language", defaults.final_language),
+            "end2end.final_language",
+        ),
+        file=_read_optional_nonempty_string(values.get("file"), "end2end.file"),
+        cases=cases,
+        repetitions=_read_positive_integer(
+            values.get("repetitions", defaults.repetitions), "end2end.repetitions"
+        ),
+        minimum_score=_read_nonnegative_number(
+            values.get("minimum_score", defaults.minimum_score), "end2end.minimum_score"
+        ),
+        maximum_drop=_read_nonnegative_number(
+            values.get("maximum_drop", defaults.maximum_drop), "end2end.maximum_drop"
+        ),
+        baseline_suite_id=_read_optional_positive_integer(
+            values.get("baseline_suite_id"), "end2end.baseline_suite_id"
+        ),
+        judge=_parse_llm_config(
+            judge, LlmConfig(model="ollama_chat/gemma3:4b"), "end2end.judge"
+        )
+        if judge is not None
+        else None,
     )
 
 
@@ -165,8 +229,7 @@ def summarize_app_config(config: AppConfig) -> dict[str, object]:
     return {
         "document": {
             "name": config.document_name,
-            "sourceLanguage": config.source_language
-            or config.ocr.ocr_language.value,
+            "sourceLanguage": config.source_language or config.ocr.ocr_language.value,
             "targetLanguage": config.target_language,
         },
         "paths": {
@@ -261,7 +324,10 @@ def _parse_text2pdf(
         and (font_selection_model is not None or font_selection_api_base is not None)
     ):
         legacy_font_config: LlmConfig
-        if font_selection_model is None or font_selection_model == translation_config.model:
+        if (
+            font_selection_model is None
+            or font_selection_model == translation_config.model
+        ):
             legacy_font_config = replace(
                 translation_config,
                 api_base=font_selection_api_base or translation_config.api_base,
@@ -424,6 +490,7 @@ def _parse_llm_config[C: LlmConfig](
         setting_path,
     )
     try:
+
         def configured_value(key: str, fallback: object) -> object:
             if key in global_values:
                 return global_values[key]
@@ -459,7 +526,9 @@ def _parse_llm_config[C: LlmConfig](
                 value_path("max_output_tokens"),
             ),
             context_window_tokens=_read_optional_positive_integer(
-                configured_value("context_window_tokens", defaults.context_window_tokens),
+                configured_value(
+                    "context_window_tokens", defaults.context_window_tokens
+                ),
                 value_path("context_window_tokens"),
             ),
             api_key=resolve_api_key(api_key_value, api_key_path),

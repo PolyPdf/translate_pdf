@@ -16,6 +16,7 @@ from ...shared.document.model.document_type import DocumentType
 from ...shared.image.model.constant import LLM_IMAGE_SETTINGS
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.output.model.constant import DOCUMENTS_DIRECTORY
+from ...shared.pdf.utils.validation import validate_pdf
 from ...translate.model.constant import TRANSLATION_PROMPT_VERSION
 from ..model.constant import (
     FINAL_PDF_CACHE_DIRECTORY,
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 def build_final_pdf_cache_key(source_pdf: Path, config: AppConfig) -> str:
     """Fingerprint every output dependency, without credentials or run locations."""
+    validate_pdf(source_pdf)
     return hash_final_pdf_cache_settings(
         build_final_pdf_cache_settings(source_pdf, config)
     )
@@ -84,9 +86,7 @@ def hash_final_pdf_cache_settings(settings: dict[str, object]) -> str:
     if isinstance(ocr_settings, dict):
         # Concurrency affects scheduling, while the full settings remain persisted.
         identity_settings["ocr"] = {
-            key: value
-            for key, value in ocr_settings.items()
-            if key != "max_workers"
+            key: value for key, value in ocr_settings.items() if key != "max_workers"
         }
     serialized = json.dumps(
         identity_settings, sort_keys=True, ensure_ascii=True, separators=(",", ":")
@@ -142,6 +142,8 @@ def _write_cached_pdf(output_directory: Path, cache_key: str, content: bytes) ->
 
 
 def public_settings(value: object) -> object:
+    if isinstance(value, tuple):
+        return [public_settings(item) for item in value]
     if isinstance(value, LlmConfig):
         return value.public_settings
     if is_dataclass(value) and not isinstance(value, type):
