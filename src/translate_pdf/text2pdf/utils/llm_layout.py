@@ -1,4 +1,5 @@
 import logging
+from typing import cast
 
 import pymupdf
 
@@ -62,9 +63,8 @@ def evaluate_page_layout(
         },
     )
     for item in items:
-        item_id = item["id"]
-        if isinstance(item_id, int):
-            item["fontIndices"] = list(coverage[item_id])
+        item_id = cast(int, item["id"])
+        item["fontIndices"] = list(coverage[item_id])
 
     rect = page.rect
     bounds = BoundingBox(

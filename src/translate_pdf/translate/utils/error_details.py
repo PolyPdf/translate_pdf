@@ -92,8 +92,7 @@ def _redact_source_text(message: str, source_texts: Sequence[str]) -> str:
         if normalized:
             variants.add(normalized)
         escaped = json.dumps(source_text, ensure_ascii=True)[1:-1]
-        if escaped:
-            variants.add(escaped)
+        variants.add(escaped)
         for variant in variants:
             if len(variant.strip()) >= 8 or any(
                 character.isalnum() for character in variant

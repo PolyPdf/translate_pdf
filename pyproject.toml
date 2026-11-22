@@ -1,7 +1,7 @@
 [project]
 name = "translate-pdf"
 version = "0.1.0"
-description = "Translate PDF is a simple tool designed to translate PDF documents into your preferred language. It combines OCR (Optical Character Recognition) and translation technologies to extract and translate text from both scanned and digital PDFs."
+description = "Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM, and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work."
 readme = "README.md"
 authors = [
     { name = "Jhonatan Nunez", email = "jmoises.n23@gmail.com" }
@@ -20,6 +20,8 @@ dependencies = [
 
 [project.scripts]
 translate-pdf = "translate_pdf.main:main"
+test = "translate_pdf.test_runner:run_tests"
+test-cov = "translate_pdf.test_runner:run_tests_with_coverage"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
@@ -31,6 +33,15 @@ purelib = "fonts"
 [dependency-groups]
 dev = [
     "mypy>=2.4.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.0.0",
     "ruff>=0.17.1",
     "types-psycopg2>=2.9.21.20261030",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["src/translate_pdf"]
