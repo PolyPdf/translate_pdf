@@ -663,7 +663,7 @@ def _insert_text(
     color: tuple[float, float, float],
 ) -> None:
     current_size = max(font_size, 0.1)
-    while current_size >= 0.1:
+    while True:
         remaining_height = page.insert_textbox(
             box,
             text,

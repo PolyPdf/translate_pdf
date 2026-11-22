@@ -1,0 +1,84 @@
+name: Build and release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
+
+      - name: Read package version
+        id: package
+        run: |
+          VERSION="$(uv version --short)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check release version is new
+        env:
+          RELEASE_TAG: ${{ steps.package.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          git fetch --force --tags origin
+          EXISTING_TAGS="$(git tag --list "$RELEASE_TAG" "${RELEASE_TAG}-*" "${RELEASE_TAG}+*")"
+          if [[ -n "$EXISTING_TAGS" ]]; then
+            echo "::error::Version ${RELEASE_VERSION} already has a release tag. Bump project.version in pyproject.toml."
+            exit 1
+          fi
+
+      - name: Install project and development dependencies
+        id: dependencies
+        run: uv sync --locked --group dev
+
+      - name: Check coverage
+        run: uv run --locked pytest --cov-fail-under=90
+
+      - name: Check Ruff
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: uv run --locked ruff check .
+
+      - name: Check mypy
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: uv run --locked mypy src
+
+      - name: Ensure release tag points to this commit
+        env:
+          RELEASE_TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          git fetch --force --tags origin
+          if git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"; then
+            EXISTING_COMMIT="$(git rev-list -n 1 "$RELEASE_TAG")"
+            if [[ "$EXISTING_COMMIT" != "$GITHUB_SHA" ]]; then
+              echo "::error::${RELEASE_TAG} already points to ${EXISTING_COMMIT}; bump project.version before releasing another commit."
+              exit 1
+            fi
+          fi
+
+      - name: Build wheel
+        run: uv build --wheel --out-dir dist
+
+      - name: Package source code
+        run: git archive --format=zip --prefix=translate-pdf/ --output=dist/translate-pdf-source.zip HEAD
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.package.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: translate-pdf ${{ steps.package.outputs.version }}
+          files: |
+            dist/*.whl
+            dist/translate-pdf-source.zip

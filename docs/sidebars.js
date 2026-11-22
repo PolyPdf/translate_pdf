@@ -20,6 +20,11 @@ const sidebars = {
     'configuration',
     {
       type: 'category',
+      label: 'SDK',
+      items: ['sdk/index'],
+    },
+    {
+      type: 'category',
       label: 'Guides',
       items: ['guides/run-locally', 'guides/external-llms'],
     },

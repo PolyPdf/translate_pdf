@@ -21,5 +21,6 @@ PostgreSQL stores processing data and reusable results. The exported PDF is writ
 
 - [Install the app and its local database](getting-started/installation.md)
 - [Configure documents, OCR, translation, and rendering](configuration.md)
+- [Use the processing steps from Python](sdk/index.md)
 - [Run the full workflow locally](guides/run-locally.md)
 - [Connect hosted or self-hosted LLM providers](guides/external-llms.md)
