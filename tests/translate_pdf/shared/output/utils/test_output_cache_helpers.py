@@ -67,6 +67,7 @@ def test_final_pdf_cache_key_settings_and_public_projection(
     assert final_pdf_cache.hash_final_pdf_cache_settings(with_workers) == final_pdf_cache.hash_final_pdf_cache_settings(without_workers)
     assert final_pdf_cache.hash_final_pdf_cache_settings({"ocr": None})
     assert final_pdf_cache.public_settings(config.text2pdf.llm) is None
+    assert final_pdf_cache.public_settings(("first", "second")) == ["first", "second"]
     assert final_pdf_cache.public_settings(config.text2pdf).get("font_family") == str(font_file)
     assert "api_key" not in final_pdf_cache.public_settings(config.translation)
     with pytest.raises(TypeError):

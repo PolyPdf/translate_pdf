@@ -26,7 +26,7 @@ const sidebars = {
     {
       type: 'category',
       label: 'Guides',
-      items: ['guides/run-locally', 'guides/external-llms'],
+      items: ['guides/run-locally', 'guides/external-llms', 'guides/end-to-end'],
     },
   ],
 };

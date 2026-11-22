@@ -341,3 +341,24 @@ Legacy optional model-only font selection override. Prefer `text2pdf.font_select
 Legacy optional API endpoint for `font_selection_model`. Prefer setting `api_base` in `text2pdf.font_selection`.
 
 If translated lettering cannot fit readably, the renderer keeps the source lettering and adds a PDF note with the full translation. For provider examples and credentials, see [Using external LLMs](guides/external-llms.md).
+
+## End-to-end developer configuration
+
+The optional `end2end` section configures benchmark paths, sample selection, repetitions, score thresholds, baselines, and an independent LLM judge. The benchmark uses the top-level `ocr`, `translation`, and `text2pdf` settings for its processing steps. Relative benchmark paths resolve from the repository root.
+
+```yaml
+end2end:
+  paths:
+    manifest: src/translate_pdf/end2end/samples/suite.json
+    results: data/end2end
+  final_language: spa
+  file: null
+  cases: null
+  repetitions: 3
+  minimum_score: 90
+  maximum_drop: 2
+  baseline_suite_id: null
+  judge: null
+```
+
+Set `DEV_MODE=True` in the repository's `.env` to enable benchmarks and their database schema. The runner reads that file directly. Complete setup, judge configuration, commands, scoring, and output details are in the [end-to-end guide](guides/end-to-end.md).

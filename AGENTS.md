@@ -51,6 +51,7 @@
 
 - Tests should only be created when asked, never write a test for a new file or existing file unless we specified that
   we wanted to create a test
+- Tests should mimic the original code scaffolding
 - `docs/` will not be tested
 
 ## Required Checks

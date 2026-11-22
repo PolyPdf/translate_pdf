@@ -33,6 +33,7 @@ def run_ocr2pdf_step(
     write_artifacts: bool = True,
     run_path: Path | None = None,
     app_config_summary: dict[str, object] | None = None,
+    run_log_path: Path | None = None,
 ) -> Ocr2PdfMetadata:
     input_file = file_context.input_file_path
     validate_pdf(input_file)
@@ -100,5 +101,5 @@ def run_ocr2pdf_step(
         input_artifact_path=cached_file,
         no_cache=no_cache,
         write_artifacts=write_artifacts,
-        run_log_path=active_run_path / RUN_LOG_FILE_NAME,
+        run_log_path=run_log_path or active_run_path / RUN_LOG_FILE_NAME,
     )

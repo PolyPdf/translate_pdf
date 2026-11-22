@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ....end2end.model.end2end_config import End2EndConfig
 from ....ocr2pdf.model.ocr_config import OCRConfig
 from ....ocr2pdf.model.ocr_provider_type import OcrProviderType
 from ....text2pdf.model.text2pdf_config import Text2PdfConfig
@@ -27,6 +28,7 @@ class AppConfig:
     )
     source_language: str | None = None
     target_language: str = DEFAULT_TARGET_LANGUAGE
+    end2end: End2EndConfig = field(default_factory=End2EndConfig)
 
     @classmethod
     def defaults(cls) -> AppConfig:

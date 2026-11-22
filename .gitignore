@@ -22,4 +22,7 @@ wheels/
 
 # Database and data directories
 data/
+src/translate_pdf/end2end/results/
+end2end/results/
+docs/assets/output/
 postgres-data/

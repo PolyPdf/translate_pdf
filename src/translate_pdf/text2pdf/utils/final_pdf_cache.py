@@ -86,9 +86,7 @@ def hash_final_pdf_cache_settings(settings: dict[str, object]) -> str:
     if isinstance(ocr_settings, dict):
         # Concurrency affects scheduling, while the full settings remain persisted.
         identity_settings["ocr"] = {
-            key: value
-            for key, value in ocr_settings.items()
-            if key != "max_workers"
+            key: value for key, value in ocr_settings.items() if key != "max_workers"
         }
     serialized = json.dumps(
         identity_settings, sort_keys=True, ensure_ascii=True, separators=(",", ":")
@@ -144,6 +142,8 @@ def _write_cached_pdf(output_directory: Path, cache_key: str, content: bytes) ->
 
 
 def public_settings(value: object) -> object:
+    if isinstance(value, tuple):
+        return [public_settings(item) for item in value]
     if isinstance(value, LlmConfig):
         return value.public_settings
     if is_dataclass(value) and not isinstance(value, type):
