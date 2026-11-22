@@ -21,7 +21,7 @@ const sidebars = {
     {
       type: 'category',
       label: 'SDK',
-      items: ['sdk/index'],
+      items: ['sdk/index', 'sdk/errors'],
     },
     {
       type: 'category',
