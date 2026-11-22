@@ -21,6 +21,7 @@ from translate_pdf.shared.document.model.document_type import DocumentType
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.shared.output.utils.output import generate_run_path
+from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
 from translate_pdf.shared.write_run_metadata.model.constant import RUN_LOG_FILE_NAME
 from translate_pdf.shared.write_run_metadata.utils.run_metadata import (
     write_cached_run_metadata,
@@ -100,6 +101,10 @@ def _run_application() -> int:
                     cached_pdf.as_posix(),
                 )
                 return 0
+    except PdfValidationError as error:
+        write_failed_run_metadata(run_path, app_config_summary, [str(error)])
+        logger.error("Input PDF rejected: %s", error)
+        return 1
     except (OSError, TypeError, ValueError, psycopg2.Error) as error:
         write_failed_run_metadata(
             run_path,

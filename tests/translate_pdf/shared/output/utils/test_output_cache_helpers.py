@@ -31,10 +31,10 @@ def test_output_paths_and_write_only_document_cache(tmp_path: Path, monkeypatch:
 
 
 def test_final_pdf_cache_key_settings_and_public_projection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pdf_content: bytes
 ) -> None:
     source_pdf = tmp_path / "input.pdf"
-    source_pdf.write_bytes(b"source pdf")
+    source_pdf.write_bytes(pdf_content)
     font_file = tmp_path / "font.ttf"
     font_file.write_bytes(b"font data")
     config = AppConfig()

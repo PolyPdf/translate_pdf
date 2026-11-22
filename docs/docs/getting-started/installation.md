@@ -177,6 +177,8 @@ mkdir -p assets/input assets/output
 
 To choose a different filename or folder, see [Configuration](../configuration.md).
 
+Inputs must have a `.pdf` extension, a PDF header, and a final `%%EOF` marker. PyMuPDF checks the detected format, format metadata, and page structure before cache lookup or OCR. The app rejects empty files, PDFs that require a password, and PDFs that the parser has to repair. Title and author metadata are optional.
+
 ## 6. Run the app
 
 <Tabs groupId="operating-system" defaultValue="windows">

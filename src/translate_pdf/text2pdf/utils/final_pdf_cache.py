@@ -16,6 +16,7 @@ from ...shared.document.model.document_type import DocumentType
 from ...shared.image.model.constant import LLM_IMAGE_SETTINGS
 from ...shared.litellm.model.llm_config import LlmConfig
 from ...shared.output.model.constant import DOCUMENTS_DIRECTORY
+from ...shared.pdf.utils.validation import validate_pdf
 from ...translate.model.constant import TRANSLATION_PROMPT_VERSION
 from ..model.constant import (
     FINAL_PDF_CACHE_DIRECTORY,
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 def build_final_pdf_cache_key(source_pdf: Path, config: AppConfig) -> str:
     """Fingerprint every output dependency, without credentials or run locations."""
+    validate_pdf(source_pdf)
     return hash_final_pdf_cache_settings(
         build_final_pdf_cache_settings(source_pdf, config)
     )

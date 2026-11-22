@@ -10,6 +10,9 @@ wheels/
 .vscode/
 .idea/
 
+# Tests
+.coverage
+
 
 # Virtual environments
 .venv
