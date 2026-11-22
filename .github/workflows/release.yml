@@ -87,6 +87,7 @@ jobs:
           tag_name: ${{ steps.package.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: translate-pdf ${{ steps.package.outputs.version }}
+          generate_release_notes: true
           files: |
             dist/*.whl
             dist/translate-pdf-source.zip
