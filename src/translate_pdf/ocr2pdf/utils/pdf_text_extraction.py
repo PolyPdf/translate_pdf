@@ -114,19 +114,12 @@ def process_pdf_text_extraction(
     )
 
     try:
-        page_count = ocr_provider.get_page_count(input_path)
-        if page_count is None or page_count < 1:
-            page_count = get_pdf_page_count(input_path)
-        cached_pages: dict[int, CachedPage] = (
-            {}
-            if no_cache
-            else {
-                page_number: cached_page
-                for page_number, cached_page in load_cached_pages(
-                    document_id, extraction_config_sha256
-                ).items()
-                if 1 <= page_number <= page_count
-            }
+        page_count, cached_pages = _read_cached_extractions(
+            input_path,
+            ocr_provider,
+            document_id,
+            extraction_config_sha256,
+            no_cache,
         )
         for page_number, cached_page in cached_pages.items():
             page_content_by_number[page_number] = cached_page.page_content
@@ -154,35 +147,14 @@ def process_pdf_text_extraction(
             no_cache,
         )
 
-        provider_factory = ocr_provider.parallel_worker_factory()
-        parallel_parameters = _parallel_extraction_parameters(
-            provider_factory, len(missing_page_numbers), ocr_config.max_workers
+        pages = _extraction_pages(
+            input_path,
+            ocr_config,
+            ocr_provider,
+            missing_page_numbers,
+            run_log_path,
+            token_usage,
         )
-        if parallel_parameters is not None:
-            pages = extract_parallel_pages(
-                input_path,
-                missing_page_numbers,
-                ocr_config,
-                parallel_parameters,
-                token_usage_collector=token_usage,
-                log_file=run_log_path,
-            )
-            logger.info(
-                "PDF text extraction parallel workers: %s batch_pages: %s",
-                min(ocr_config.max_workers, len(missing_page_numbers)),
-                get_page_batch_size(
-                    len(missing_page_numbers), ocr_config.max_workers
-                ),
-            )
-        else:
-            pages = _extract_serial_pages(
-                input_path,
-                ocr_config,
-                ocr_provider,
-                missing_page_numbers,
-            )
-            logger.info("PDF text extraction serial provider: %s", ocr_provider.name)
-
         pages = _track_page_token_usage(pages, token_usage)
         with closing(pages):
             for timed_page in pages:
@@ -191,42 +163,14 @@ def process_pdf_text_extraction(
                     raise ValueError(
                         "OCR provider returned an unexpected or repeated page number"
                     )
-                logger.warning(
-                    "PDF page extracted page: %s provider: %s characters: %s "
-                    "spans: %s ocr_attempted: %s native_fallback: %s "
-                    "elapsed_seconds: %.3f progress: %s/%s",
-                    result.page_number,
+                ocr_attempted = ocr_attempted or result.ocr_attempted
+                metadata = _persist_page_extraction(
+                    timed_page,
                     ocr_provider.name,
-                    sum(not character.isspace() for character in result.text),
-                    len(result.metadata),
-                    result.ocr_attempted,
-                    result.native_fallback,
-                    timed_page.duration_seconds,
+                    document_id,
+                    extraction_config_sha256,
                     len(page_content_by_number) + 1,
                     page_count,
-                )
-                ocr_attempted = ocr_attempted or result.ocr_attempted
-                metadata = PageMetadata(page=result.page_number, text=result.metadata)
-                extraction_method = (
-                    PageExtractionMethod.NATIVE_FALLBACK
-                    if result.native_fallback
-                    else PageExtractionMethod.OCR
-                    if result.ocr_attempted
-                    else PageExtractionMethod.NATIVE
-                )
-                quality_status = (
-                    ExtractionQuality.LOW_CONFIDENCE
-                    if result.native_fallback
-                    else ExtractionQuality.PASSED
-                )
-                save_page_extraction(
-                    document_id,
-                    result.page_number,
-                    result.text,
-                    extraction_config_sha256,
-                    extraction_method,
-                    quality_status,
-                    metadata,
                 )
                 page_content_by_number[result.page_number] = result.text
                 page_metadata_by_number[result.page_number] = metadata
@@ -237,63 +181,200 @@ def process_pdf_text_extraction(
         if write_artifacts:
             _write_available_pages(output_file, page_content_by_number)
     except Exception as error:
-        error_detail = (
-            str(error)
-            if isinstance(error, LlmOcrResponseError)
-            else type(error).__name__
-        )
-        try:
-            fail_page_extractions(document_id, error_detail)
-        except psycopg2.Error as persistence_error:
-            logger.error(
-                "Failed to store OCR page failure error_type: %s",
-                type(persistence_error).__name__,
-            )
-        if write_artifacts and page_content_by_number:
-            _write_available_pages(output_file, page_content_by_number)
-        duration_seconds = perf_counter() - started_at
-        logger.error(
-            "PDF text extraction failed input: %s output: %s error_type: %s",
-            input_path.as_posix(),
-            output_file.as_posix(),
-            type(error).__name__,
-        )
-        write_step_reports(
+        _write_extraction_failure(
+            error,
             run_id,
             document_id,
             input_artifact_path,
             output_file,
-            [page_metadata_by_number[number] for number in sorted(page_metadata_by_number)],
+            input_path,
             ocr_provider.name,
-            duration_seconds,
-            need_ocr=ocr_attempted,
-            success=False,
-            status="ERROR",
-            error_list=[error_detail],
-            token_usage=token_usage.snapshot(),
-            write_artifacts=write_artifacts,
+            page_metadata_by_number,
+            page_content_by_number,
+            ocr_attempted,
+            started_at,
+            token_usage,
+            write_artifacts,
         )
         raise
-    else:
-        duration_seconds = perf_counter() - started_at
+
+    duration_seconds = perf_counter() - started_at
+    logger.info(
+        "PDF text extraction completed pages: %s ocr_attempted: %s output: %s",
+        len(page_metadata_by_number),
+        ocr_attempted,
+        output_file.as_posix(),
+    )
+    return write_step_reports(
+        run_id,
+        document_id,
+        input_artifact_path,
+        output_file,
+        _ordered_page_metadata(page_metadata_by_number),
+        ocr_provider.name,
+        duration_seconds,
+        need_ocr=ocr_attempted,
+        success=True,
+        status="OK",
+        error_list=[],
+        token_usage=token_usage.snapshot(),
+        write_artifacts=write_artifacts,
+    )
+
+
+def _read_cached_extractions(
+    input_path: Path,
+    ocr_provider: OcrProvider,
+    document_id: int,
+    extraction_config_sha256: bytes,
+    no_cache: bool,
+) -> tuple[int, dict[int, CachedPage]]:
+    page_count = ocr_provider.get_page_count(input_path)
+    if page_count is None or page_count < 1:
+        page_count = get_pdf_page_count(input_path)
+    cached_pages = (
+        {}
+        if no_cache
+        else {
+            page_number: cached_page
+            for page_number, cached_page in load_cached_pages(
+                document_id, extraction_config_sha256
+            ).items()
+            if 1 <= page_number <= page_count
+        }
+    )
+    return page_count, cached_pages
+
+
+def _extraction_pages(
+    input_path: Path,
+    ocr_config: OCRConfig,
+    ocr_provider: OcrProvider,
+    page_numbers: Sequence[int],
+    run_log_path: Path | None,
+    token_usage: TokenUsageCollector,
+) -> Generator[TimedPageResult]:
+    provider_factory = ocr_provider.parallel_worker_factory()
+    parallel_factory = _parallel_extraction_parameters(
+        provider_factory, len(page_numbers), ocr_config.max_workers
+    )
+    if parallel_factory is not None:
         logger.info(
-            "PDF text extraction completed pages: %s ocr_attempted: %s output: %s",
-            len(page_metadata_by_number),
-            ocr_attempted,
-            output_file.as_posix(),
+            "PDF text extraction parallel workers: %s batch_pages: %s",
+            min(ocr_config.max_workers, len(page_numbers)),
+            get_page_batch_size(len(page_numbers), ocr_config.max_workers),
         )
-        return write_step_reports(
-            run_id,
-            document_id,
-            input_artifact_path,
-            output_file,
-            [page_metadata_by_number[number] for number in sorted(page_metadata_by_number)],
-            ocr_provider.name,
-            duration_seconds,
-            need_ocr=ocr_attempted,
-            success=True,
-            status="OK",
-            error_list=[],
-            token_usage=token_usage.snapshot(),
-            write_artifacts=write_artifacts,
+        return extract_parallel_pages(
+            input_path,
+            page_numbers,
+            ocr_config,
+            parallel_factory,
+            token_usage_collector=token_usage,
+            log_file=run_log_path,
         )
+    logger.info("PDF text extraction serial provider: %s", ocr_provider.name)
+    return _extract_serial_pages(input_path, ocr_config, ocr_provider, page_numbers)
+
+
+def _persist_page_extraction(
+    timed_page: TimedPageResult,
+    provider_name: str,
+    document_id: int,
+    extraction_config_sha256: bytes,
+    progress: int,
+    page_count: int,
+) -> PageMetadata:
+    result = timed_page.result
+    logger.warning(
+        "PDF page extracted page: %s provider: %s characters: %s "
+        "spans: %s ocr_attempted: %s native_fallback: %s "
+        "elapsed_seconds: %.3f progress: %s/%s",
+        result.page_number,
+        provider_name,
+        sum(not character.isspace() for character in result.text),
+        len(result.metadata),
+        result.ocr_attempted,
+        result.native_fallback,
+        timed_page.duration_seconds,
+        progress,
+        page_count,
+    )
+    metadata = PageMetadata(page=result.page_number, text=result.metadata)
+    if result.native_fallback:
+        extraction_method = PageExtractionMethod.NATIVE_FALLBACK
+    elif result.ocr_attempted:
+        extraction_method = PageExtractionMethod.OCR
+    else:
+        extraction_method = PageExtractionMethod.NATIVE
+    quality_status = (
+        ExtractionQuality.LOW_CONFIDENCE
+        if result.native_fallback
+        else ExtractionQuality.PASSED
+    )
+    save_page_extraction(
+        document_id,
+        result.page_number,
+        result.text,
+        extraction_config_sha256,
+        extraction_method,
+        quality_status,
+        metadata,
+    )
+    return metadata
+
+
+def _ordered_page_metadata(
+    page_metadata_by_number: dict[int, PageMetadata],
+) -> list[PageMetadata]:
+    return [page_metadata_by_number[number] for number in sorted(page_metadata_by_number)]
+
+
+def _write_extraction_failure(
+    error: Exception,
+    run_id: int,
+    document_id: int,
+    input_artifact_path: Path,
+    output_file: Path,
+    input_path: Path,
+    provider_name: str,
+    page_metadata_by_number: dict[int, PageMetadata],
+    page_content_by_number: dict[int, str],
+    ocr_attempted: bool,
+    started_at: float,
+    token_usage: TokenUsageCollector,
+    write_artifacts: bool,
+) -> None:
+    error_detail = (
+        str(error) if isinstance(error, LlmOcrResponseError) else type(error).__name__
+    )
+    try:
+        fail_page_extractions(document_id, error_detail)
+    except psycopg2.Error as persistence_error:
+        logger.exception(
+            "Failed to store OCR page failure error_type: %s",
+            type(persistence_error).__name__,
+        )
+    if write_artifacts and page_content_by_number:
+        _write_available_pages(output_file, page_content_by_number)
+    duration_seconds = perf_counter() - started_at
+    logger.exception(
+        "PDF text extraction failed input: %s output: %s error_type: %s",
+        input_path.as_posix(),
+        output_file.as_posix(),
+        type(error).__name__,
+    )
+    write_step_reports(
+        run_id,
+        document_id,
+        input_artifact_path,
+        output_file,
+        _ordered_page_metadata(page_metadata_by_number),
+        provider_name,
+        duration_seconds,
+        need_ocr=ocr_attempted,
+        success=False,
+        status="ERROR",
+        error_list=[error_detail],
+        token_usage=token_usage.snapshot(),
+        write_artifacts=write_artifacts,
+    )

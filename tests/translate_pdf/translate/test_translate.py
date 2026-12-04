@@ -240,11 +240,13 @@ def test_provider_failures_are_sanitized_into_request_errors(
 ) -> None:
     _patch_batches(monkeypatch)
     provider = FakeProvider([error])
+    page = _page("one", "two")
 
     with pytest.raises(translate_module.TranslationRequestError):
-        translate_module._translate_page(_page("one", "two"), "en", "es", provider)
+        translate_module._translate_page(page, "en", "es", provider)
 
-    assert response_error or len(provider.calls) == 1
+    if not response_error:
+        assert len(provider.calls) == 1
 
 
 def test_single_span_that_cannot_split_raises_request_error(
@@ -252,9 +254,10 @@ def test_single_span_that_cannot_split_raises_request_error(
 ) -> None:
     _patch_batches(monkeypatch)
     provider = FakeProvider([RuntimeError("context length exceeded")])
+    page = _page("one")
 
     with pytest.raises(translate_module.TranslationRequestError, match="could not be processed"):
-        translate_module._translate_page(_page("one"), "en", "es", provider)
+        translate_module._translate_page(page, "en", "es", provider)
 
 
 def test_retryable_response_error_uses_provider_validation_reason(
@@ -262,12 +265,13 @@ def test_retryable_response_error_uses_provider_validation_reason(
 ) -> None:
     _patch_batches(monkeypatch)
     provider = FakeProvider([TranslationResponseError("incomplete model response")])
+    page = _page("one")
 
     with pytest.raises(
         translate_module.TranslationRequestError,
         match="incomplete model response",
     ):
-        translate_module._translate_page(_page("one"), "en", "es", provider)
+        translate_module._translate_page(page, "en", "es", provider)
 
 
 def test_restore_cached_page_checks_indices_and_empty_translations() -> None:
@@ -283,6 +287,35 @@ def test_restore_cached_page_checks_indices_and_empty_translations() -> None:
     assert translate_module._restore_cached_page(page, valid[:1]) is None
     blank = [{"index": 0, "translation": "", "warning": None}, valid[1]]
     assert translate_module._restore_cached_page(page, blank) is None
+
+
+def test_run_page_retranslates_an_invalid_cached_translation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = _page("one")
+    cached = SimpleNamespace(
+        span_translations=[{"index": 0, "translation": "", "warning": None}]
+    )
+    monkeypatch.setattr(translate_module, "get_completed_translation", lambda _: cached)
+    monkeypatch.setattr(translate_module, "begin_translation", lambda _: None)
+    monkeypatch.setattr(translate_module, "save_translation", lambda *args: None)
+    _patch_batches(monkeypatch)
+    provider = FakeProvider([{0: "uno"}])
+
+    translated, reused = translate_module._translate_run_page(
+        page,
+        _source(),
+        4,
+        "en",
+        "es",
+        provider,
+        False,
+        progress=1,
+        total_pages=1,
+    )
+
+    assert not reused
+    assert translated.text[0].translation.translation == "uno"
 
 
 def test_queue_smaller_batches_preserves_left_then_right_request_order(
@@ -310,26 +343,30 @@ def test_queue_smaller_batches_preserves_left_then_right_request_order(
     assert pending[0][2] == ("echo", "right")
 
     _patch_batches(monkeypatch, split=False)
+    unsplittable_page = _page("one")
+    unsplittable_batch = _translation_batch({0: "one"}, "prompt")
     with pytest.raises(ValueError, match="span 0"):
         translate_module._queue_smaller_batches(
             [],
-            (_translation_batch({0: "one"}, "prompt"), 1, ()),
+            (unsplittable_batch, 1, ()),
             1,
             1,
-            _page("one"),
+            unsplittable_page,
             "prompt",
             provider,
             "retry",
             0,
         )
     cause = RuntimeError("failed")
+    retry_batch = _translation_batch({0: "one"}, "prompt")
+    retry_page = _page("one")
     with pytest.raises(ValueError) as raised:
         translate_module._queue_smaller_batches(
             [],
-            (_translation_batch({0: "one"}, "prompt"), 1, ()),
+            (retry_batch, 1, ()),
             1,
             1,
-            _page("one"),
+            retry_page,
             "prompt",
             provider,
             "retry",
@@ -451,7 +488,8 @@ def test_run_translate_step_reuses_complete_cached_translation(
 
     translate_module.run_translate_step(5, "en", "es", provider=provider)
 
-    assert not calls["begun"] and not calls["saved"]
+    assert not calls["begun"]
+    assert not calls["saved"]
     assert calls["reports"][-1][0][5:7] == (1, 0)
 
 
@@ -476,9 +514,10 @@ def test_run_translate_step_rejects_missing_or_ineligible_ocr_pages(
         source=_source(),
     )
     monkeypatch.setattr(translate_module, "get_translation_page_sources", lambda _: page_sources)
+    provider = FakeProvider()
 
     with pytest.raises(expected_error):
-        translate_module.run_translate_step(5, "en", "es", provider=FakeProvider())
+        translate_module.run_translate_step(5, "en", "es", provider=provider)
 
 
 @pytest.mark.parametrize("source_language", ["", "x" * 36, "日本語"])
@@ -488,9 +527,10 @@ def test_run_translate_step_requires_ascii_source_language(
     source_language: str,
 ) -> None:
     _patch_run(monkeypatch, tmp_path, page=_page("one"), source=_source())
+    provider = FakeProvider()
     with pytest.raises(ValueError, match="ASCII language tag"):
         translate_module.run_translate_step(
-            5, source_language, "es", provider=FakeProvider()
+            5, source_language, "es", provider=provider
         )
 
 
@@ -529,9 +569,10 @@ def test_run_translate_step_records_page_failure_and_preserves_request_reason(
         "fail_translation",
         lambda key, detail: (_ for _ in ()).throw(psycopg2.Error("offline")),
     )
+    provider = FakeProvider()
 
     with pytest.raises(TranslationRequestError) as raised:
-        translate_module.run_translate_step(5, "en", "es", provider=FakeProvider())
+        translate_module.run_translate_step(5, "en", "es", provider=provider)
 
     assert raised.value is failure
     assert calls["reports"][-1][0][4] == ["safe provider failure"]
@@ -548,9 +589,10 @@ def test_run_translate_step_wraps_unexpected_page_failure_and_writes_error_repor
         lambda *args: (_ for _ in ()).throw(failure),
     )
     monkeypatch.setattr(translate_module, "fail_translation", lambda *args: None)
+    provider = FakeProvider()
 
     with pytest.raises(ValueError) as raised:
-        translate_module.run_translate_step(5, "en", "es", provider=FakeProvider())
+        translate_module.run_translate_step(5, "en", "es", provider=provider)
 
     assert raised.value is failure
 

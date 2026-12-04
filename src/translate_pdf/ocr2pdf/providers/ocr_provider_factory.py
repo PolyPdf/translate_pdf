@@ -11,7 +11,7 @@ from .rapidtess.rapidtess_provider import RapidTessProvider
 class OcrProviderFactory:
     @staticmethod
     def create(
-        provider_type: OcrProviderType,
+        provider_type: OcrProviderType | str,
         llm_ocr_config: LlmOcrConfig | None = None,
     ) -> OcrProvider:
         match provider_type:

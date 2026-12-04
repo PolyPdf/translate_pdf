@@ -1,7 +1,6 @@
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -37,18 +36,37 @@ def _setup_pipeline(
     translation_result = SimpleNamespace(success=translation_success)
 
     def ocr_step(*args: object, **kwargs: object) -> SimpleNamespace:
-        calls.append(("ocr", args, cast(dict[str, object], kwargs)))
+        calls.append(("ocr", args, kwargs))
         return ocr_result
 
     def translate_step(*args: object, **kwargs: object) -> SimpleNamespace:
-        calls.append(("translate", args, cast(dict[str, object], kwargs)))
+        calls.append(("translate", args, kwargs))
         return translation_result
 
-    def render_step(*args: object, **kwargs: object) -> None:
-        calls.append(("render", args, cast(dict[str, object], kwargs)))
-        callback = cast(Callable[[RenderedPdf], None], kwargs["on_rendered_pdf"])
+    def render_step(
+        run_id: int,
+        text2pdf_config: object,
+        translation_config: object,
+        *,
+        layout_config: object,
+        layout_cache_enabled: bool,
+        on_rendered_pdf: Callable[[RenderedPdf], None],
+        write_artifacts: bool,
+    ) -> None:
+        calls.append(
+            (
+                "render",
+                (run_id, text2pdf_config, translation_config),
+                {
+                    "layout_config": layout_config,
+                    "layout_cache_enabled": layout_cache_enabled,
+                    "on_rendered_pdf": on_rendered_pdf,
+                    "write_artifacts": write_artifacts,
+                },
+            )
+        )
         if render_pdf:
-            callback(RenderedPdf(make_pdf(("translated",)), 1))
+            on_rendered_pdf(RenderedPdf(make_pdf(("translated",)), 1))
         if render_error is not None:
             raise render_error
 

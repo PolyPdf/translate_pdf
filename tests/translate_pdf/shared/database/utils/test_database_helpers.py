@@ -216,7 +216,9 @@ def test_text2pdf_repository_cached_and_persist_calls(monkeypatch: pytest.Monkey
     assert text2pdf_repository.get_cached_pdf("aa") is None
     cursor.one = (b"pdf", bytearray(b"hash"), "2")
     cached = text2pdf_repository.get_cached_pdf("aa")
-    assert cached is not None and cached.content == b"pdf" and cached.page_count == 2
+    assert cached is not None
+    assert cached.content == b"pdf"
+    assert cached.page_count == 2
     text2pdf_repository.save_cached_pdf("aa", 1, {"s": "é"}, b"%PDF-1.7", 1)
     assert "\\u00e9" in str(cursor.calls[-1][1][2])
     text2pdf_repository.save_text2pdf_page_plan(1, 2, {"span": "é"})

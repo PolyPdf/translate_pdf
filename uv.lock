@@ -1653,10 +1653,12 @@ wheels = [
 
 [[package]]
 name = "translate-pdf"
-version = "0.1.2"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "litellm" },
+    { name = "numpy" },
+    { name = "opencv-python-headless" },
     { name = "pillow" },
     { name = "psycopg2" },
     { name = "pymupdf" },
@@ -1678,6 +1680,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "litellm", specifier = "==1.109.0" },
+    { name = "numpy", specifier = ">=1.19.5,<3" },
+    { name = "opencv-python-headless", specifier = ">=4.5.1.48" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "psycopg2", specifier = ">=2.9.13" },
     { name = "pymupdf", specifier = ">=2.0" },

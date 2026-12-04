@@ -5,6 +5,7 @@ import pymupdf
 import pytest
 from PIL import Image
 
+from translate_pdf.end2end.model.benchmark_case import SampleStyle
 from translate_pdf.end2end.utils import dev_mode, sample_artwork, samples
 from translate_pdf.end2end.utils.samples import (
     _comic,
@@ -126,7 +127,14 @@ def test_scientific_diagram_validation_and_text_overflow(monkeypatch: pytest.Mon
 
 
 def test_sample_builder_covers_styles_and_persists_before_return(tmp_path) -> None:
-    styles = ("text", "scanned", "scientific", "scientific-line", "scientific-bar", "vertical")
+    styles: tuple[SampleStyle, ...] = (
+        "text",
+        "scanned",
+        "scientific",
+        "scientific-line",
+        "scientific-bar",
+        "vertical",
+    )
     for style in styles:
         source = (
             _paper_source()

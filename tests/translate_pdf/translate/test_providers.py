@@ -1,3 +1,4 @@
+from inspect import getattr_static
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,7 +46,7 @@ def test_provider_factories_and_base_contracts(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(ValueError, match="requires"):
         OcrProviderFactory.create(OcrProviderType.LLM_OCR)
     with pytest.raises(ValueError, match="Unsupported"):
-        OcrProviderFactory.create("unknown")  # type: ignore[arg-type]
+        OcrProviderFactory.create("unknown")
 
     class FakeProvider(OcrProvider):
         @property
@@ -60,8 +61,12 @@ def test_provider_factories_and_base_contracts(monkeypatch: pytest.MonkeyPatch) 
     assert [result.page_number for result in provider.extract_pages_for_numbers(Path("x"), OCRConfig(), [2])] == [2]
     assert provider.get_page_count(Path("x")) is None
     assert provider.parallel_worker_factory() is None
+    name_property = getattr_static(OcrProvider, "name")
+    assert isinstance(name_property, property)
+    name_getter = name_property.fget
+    assert name_getter is not None
     with pytest.raises(NotImplementedError):
-        OcrProvider.name.fget(provider)  # type: ignore[union-attr]
+        name_getter(provider)
     with pytest.raises(NotImplementedError):
         list(OcrProvider.extract_pages(None, Path("x"), OCRConfig()))
 
@@ -72,7 +77,7 @@ def test_provider_factories_and_base_contracts(monkeypatch: pytest.MonkeyPatch) 
     assert isinstance(default_provider, LiteLLMTranslationProvider)
     assert custom.model == "local/model"
     with pytest.raises(ValueError, match="Unsupported"):
-        TranslationProviderFactory.create("other")  # type: ignore[arg-type]
+        TranslationProviderFactory.create("other")
     for property_name in ("name", "model", "context_window_tokens", "max_output_tokens", "cache_identity"):
         prop = getattr(TranslationProvider, property_name)
         with pytest.raises(NotImplementedError):

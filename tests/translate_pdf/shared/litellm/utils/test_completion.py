@@ -43,7 +43,8 @@ def test_complete_configures_provider_options_and_records_response(
     assert len(calls[-1]["messages"]) == 1
 
     completion.complete(LlmConfig("ollama/model"), [], {"type": "json_object"})
-    assert "num_ctx" not in calls[-1] and "think" not in calls[-1]
+    assert "num_ctx" not in calls[-1]
+    assert "think" not in calls[-1]
     deepseek = LlmConfig("deepseek/model", max_output_tokens=200)
     completion.complete(deepseek, [], SCHEMA, disable_thinking=True)
     assert calls[-1]["thinking"] == {"type": "disabled"}
@@ -58,8 +59,8 @@ def test_complete_configures_provider_options_and_records_response(
     normal = LlmConfig("openai/model")
     completion.complete(normal, [], {"type": "json_object"})
     assert "thinking" not in calls[-1]
+    monkeypatch.setattr(completion.litellm, "completion", lambda **kwargs: {})
     with pytest.raises(TypeError, match="unexpected response type"):
-        monkeypatch.setattr(completion.litellm, "completion", lambda **kwargs: {})
         completion.complete(normal, [], {"type": "json_object"})
 
 

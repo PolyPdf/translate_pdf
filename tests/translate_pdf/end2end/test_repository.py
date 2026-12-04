@@ -90,7 +90,8 @@ def test_register_case_insert_conflict_and_missing_rows(
     assert repository.register_case(case, b"pdf") == 42
     assert len(cursor.executed) == 2
     insert_values = cursor.executed[0][1]
-    assert insert_values is not None and len(insert_values[1]) == 32
+    assert insert_values is not None
+    assert len(insert_values[1]) == 32
 
     install_cursor(monkeypatch, FakeCursor())
     with pytest.raises(RuntimeError, match="Could not register"):

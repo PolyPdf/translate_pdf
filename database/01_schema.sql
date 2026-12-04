@@ -289,15 +289,6 @@ CREATE TABLE IF NOT EXISTS languages (
         CHECK (octet_length(language_tag::text) = char_length(language_tag::text))
 );
 
-INSERT INTO languages (language_tag, language_name)
-VALUES
-    ('eng', 'English'),
-    ('jpn', 'Japanese'),
-    ('spa', 'Spanish')
-ON CONFLICT (language_tag) DO UPDATE
-SET language_name = EXCLUDED.language_name;
-
-
 -- =============================================
 -- TRANSLATIONS
 -- One row per page, language, source version
@@ -437,6 +428,13 @@ CREATE TABLE IF NOT EXISTS text2pdf_cache (
 
 CREATE INDEX IF NOT EXISTS idx_text2pdf_cache_run ON text2pdf_cache (run_id);
 
+CREATE TABLE IF NOT EXISTS text2pdf_layout_cache (
+    cache_key BYTEA PRIMARY KEY CHECK (octet_length(cache_key) = 32),
+    response JSONB NOT NULL CHECK (jsonb_typeof(response) = 'object'),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM :"app_user";
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM :"app_user";
 
@@ -464,7 +462,7 @@ GRANT SELECT, INSERT, UPDATE
     TO :"app_user";
 
 GRANT SELECT, INSERT, UPDATE
-    ON text2pdf_page_plans, text2pdf_cache
+    ON text2pdf_page_plans, text2pdf_cache, text2pdf_layout_cache
     TO :"app_user";
 
 GRANT SELECT

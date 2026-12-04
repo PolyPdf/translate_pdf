@@ -1,8 +1,17 @@
 from collections.abc import Callable, Generator, Sequence
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    CancelledError,
+    Future,
+    ProcessPoolExecutor,
+    wait,
+)
 from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
+
+import pymupdf
+from litellm.exceptions import APIError
 
 from ...shared.litellm.utils.token_usage import (
     TokenUsageCollector,
@@ -51,7 +60,18 @@ def _extract_batch(page_indices: list[int]) -> PageBatchResult:
                 result = provider.extract_page_index(page_index)
                 if result.page_number != page_index + 1:
                     raise ValueError("OCR provider returned an unexpected page number")
-            except Exception as error:  # noqa: BLE001
+            except (
+                APIError,
+                AssertionError,
+                ImportError,
+                IndexError,
+                KeyError,
+                OSError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+                pymupdf.mupdf.FzErrorBase,
+            ) as error:
                 return PageBatchResult(pages, token_usage.snapshot(), error)
             pages.append(TimedPageResult(result, perf_counter() - started_at))
     return PageBatchResult(pages, token_usage=token_usage.snapshot())
@@ -90,48 +110,97 @@ def extract_parallel_pages(
 
     try:
         while next_write < len(page_batches):
-            while (
-                failure_batch is None
-                and next_submit < len(page_batches)
-                and len(pending) + len(ready) < max_in_flight
-            ):
-                batch_index = next_submit
-                pending[executor.submit(_extract_batch, page_batches[batch_index])] = (
-                    batch_index
-                )
-                next_submit += 1
+            next_submit = _submit_available_batches(
+                executor,
+                page_batches,
+                pending,
+                ready,
+                next_submit,
+                failure_batch,
+                max_in_flight,
+            )
 
             batch = ready.pop(next_write, None)
             if batch is not None:
                 yield from batch.pages
-                if batch.error is not None:
-                    raise batch.error
-                expected_count = len(page_batches[next_write])
-                if len(batch.pages) != expected_count:
-                    raise RuntimeError("OCR worker returned an incomplete page batch")
+                _validate_completed_batch(batch, page_batches[next_write])
                 next_write += 1
                 continue
 
             if not pending:
                 raise RuntimeError("OCR worker did not return the next page batch")
 
-            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for future in completed:
-                batch_index = pending.pop(future)
-                try:
-                    result = future.result()
-                except Exception as error:  # noqa: BLE001 - report worker crashes
-                    result = PageBatchResult([], empty_token_usage(), error)
-                if token_usage_collector is not None:
-                    token_usage_collector.add(result.token_usage)
-                ready[batch_index] = result
-                if result.error is not None:
-                    failure_batch = (
-                        batch_index
-                        if failure_batch is None
-                        else min(failure_batch, batch_index)
-                    )
+            failure_batch = _collect_completed_batches(
+                pending, ready, token_usage_collector, failure_batch
+            )
     finally:
         for future in pending:
             future.cancel()
         executor.shutdown(wait=True, cancel_futures=True)
+
+
+def _submit_available_batches(
+    executor: ProcessPoolExecutor,
+    page_batches: list[list[int]],
+    pending: dict[Future[PageBatchResult], int],
+    ready: dict[int, PageBatchResult],
+    next_submit: int,
+    failure_batch: int | None,
+    max_in_flight: int,
+) -> int:
+    while (
+        failure_batch is None
+        and next_submit < len(page_batches)
+        and len(pending) + len(ready) < max_in_flight
+    ):
+        batch_index = next_submit
+        pending[executor.submit(_extract_batch, page_batches[batch_index])] = batch_index
+        next_submit += 1
+    return next_submit
+
+
+def _validate_completed_batch(
+    batch: PageBatchResult,
+    expected_page_indices: list[int],
+) -> None:
+    if batch.error is not None:
+        raise batch.error
+    if len(batch.pages) != len(expected_page_indices):
+        raise RuntimeError("OCR worker returned an incomplete page batch")
+
+
+def _collect_completed_batches(
+    pending: dict[Future[PageBatchResult], int],
+    ready: dict[int, PageBatchResult],
+    token_usage_collector: TokenUsageCollector | None,
+    failure_batch: int | None,
+) -> int | None:
+    completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+    for future in completed:
+        batch_index = pending.pop(future)
+        try:
+            result = future.result()
+        except (
+            APIError,
+            AssertionError,
+            CancelledError,
+            ImportError,
+            IndexError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            pymupdf.mupdf.FzErrorBase,
+        ) as error:
+            result = PageBatchResult([], empty_token_usage(), error)
+        if token_usage_collector is not None:
+            token_usage_collector.add(result.token_usage)
+        ready[batch_index] = result
+        if result.error is not None:
+            failure_batch = (
+                batch_index
+                if failure_batch is None
+                else min(failure_batch, batch_index)
+            )
+    return failure_batch

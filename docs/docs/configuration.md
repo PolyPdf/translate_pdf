@@ -207,7 +207,7 @@ Source language tag. If omitted, the OCR language is used. It accepts an ASCII t
 
 **Default:** `eng` (English)
 
-The database includes these target language tags:
+The seed includes these existing application aliases:
 
 | Tag | Target language |
 | --- | --- |
@@ -215,7 +215,7 @@ The database includes these target language tags:
 | `jpn` | Japanese |
 | `spa` | Spanish |
 
-Register other target tags in the database before using them.
+It also seeds the 55 regionalized target tags from TranslateGemma's evaluation set. Their full tag/name mapping is in `database/03_data.sql`. Register other target tags there before using them with a different model.
 
 `translation.llm` accepts the [LLM properties](#llm-properties).
 For existing configs, translation LLM properties may also remain directly under `translation`.
@@ -299,7 +299,7 @@ Each of these objects accepts the [LLM properties](#llm-properties).
 
 | Value | Behavior in visual lettering modes |
 | --- | --- |
-| `true` | Preserve source colors, emphasis, and alignment where possible. |
+| `true` | Preserve source text colors, emphasis, and alignment where possible. The renderer samples the page around each erased text region to match its background. |
 | `false` | Apply `text2pdf.background_color` and `text2pdf.text_color`. |
 
 Explicit font and size settings are respected with either value.
@@ -324,6 +324,10 @@ Optional non-empty font family name. Defaults to `null`, allowing the app to sel
 
 Optional positive number. Defaults to `null`, allowing the app to size the text to its region.
 
+With automatic sizing, the renderer uses the dominant visible PDF font size in the source region as a ceiling when it can measure one. For a span written mainly in a non-Latin script in either language, an unmeasurable source uses a 16 pt ceiling. The renderer measures the translated text in the selected font and reduces the size as needed to fit the padded box. On plain text pages where the original glyphs identify distinct vertical source columns, the renderer turns Latin translations 90° counterclockwise and centers each one in its original column. This also applies with an explicit font size.
+
+On black-on-white scans with a single column of evenly spaced, left-aligned Latin text, the renderer checks the OCR boxes against the visible ink. If each row matches and every translation fits at a common size, the renderer uses the measured rows for placement and erasure. An explicit `font_size` takes precedence. Other pages use the visual layout plan.
+
 ### text2pdf.box_padding_rem
 
 Non-negative number; defaults to `0.3`. Controls padding between rendered text and its lettering box, in `rem` units.
@@ -340,7 +344,7 @@ Legacy optional model-only font selection override. Prefer `text2pdf.font_select
 
 Legacy optional API endpoint for `font_selection_model`. Prefer setting `api_base` in `text2pdf.font_selection`.
 
-If translated lettering cannot fit readably, the renderer keeps the source lettering and adds a PDF note with the full translation. For provider examples and credentials, see [Using external LLMs](guides/external-llms.md).
+For tight regions, the renderer tries compact line spacing and smaller type before leaving the source lettering in place. On scans, it uses OCR bounds to repair isolated erase regions when the source image confirms missed ink on a mostly uniform background. For provider examples and credentials, see [Using external LLMs](guides/external-llms.md).
 
 ## End-to-end developer configuration
 
@@ -352,8 +356,11 @@ end2end:
     manifest: src/translate_pdf/end2end/samples/suite.json
     results: data/end2end
   final_language: spa
-  file: null
-  cases: null
+  file: null # One PDF filename, instead of selecting cases.
+  cases: [
+    digital-facts,
+    # dialogue-synonyms,
+  ]
   repetitions: 3
   minimum_score: 90
   maximum_drop: 2
@@ -361,4 +368,4 @@ end2end:
   judge: null
 ```
 
-Set `DEV_MODE=True` in the repository's `.env` to enable benchmarks and their database schema. The runner reads that file directly. Complete setup, judge configuration, commands, scoring, and output details are in the [end-to-end guide](guides/end-to-end.md).
+Set either `file` or `cases` to run a subset; do not set both. The [end-to-end guide](guides/end-to-end.md) lists the available cases and PDFs and covers database setup, judge configuration, commands, scoring, and output details. Set `DEV_MODE=True` in the repository's `.env` to enable benchmarks and their database schema. The runner reads that file directly.

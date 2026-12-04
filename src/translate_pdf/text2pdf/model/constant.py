@@ -1,14 +1,32 @@
 TEXT2PDF_FEATURE_NAME = "text2pdf"
 TEXT2PDF_FILE_SUFFIX = "_TEXT2PDF.pdf"
 TEXT2PDF_STEP_FILE_NAME = "text2pdf.json"
-FINAL_PDF_CACHE_VERSION = 6
+FINAL_PDF_CACHE_VERSION = 17
+PAGE_LAYOUT_CACHE_VERSION = 1
+SCAN_SAMPLE_SCALE = 2
+SCAN_MAX_PIXELS = 4_000_000
+SCAN_WHITE_THRESHOLD = 248
+SCAN_BOX_TOLERANCE = 5.0
+SCAN_ERASURE_COLOR_TOLERANCE = 24
+SCAN_ERASURE_MINIMUM_BACKGROUND_FRACTION = 0.65
+NATIVE_TEXT_ALIGNMENT_TOLERANCE = 2.0
+NATIVE_TEXT_SIZE_TOLERANCE = 0.25
+NATIVE_TEXT_LINE_PITCH_TOLERANCE = 0.2
+NATIVE_TEXT_MINIMUM_LINE_PITCH_RATIO = 1.2
+NATIVE_TEXT_ERASURE_PADDING = 1.0
 FINAL_PDF_CACHE_DIRECTORY = "text2pdf_cache"
 LAYOUT_IMAGE_DPI = 150
 LAYOUT_COORDINATE_SCALE = 1000.0
 LAYOUT_MAX_ATTEMPTS = 2
 LAYOUT_MINIMUM_TEXT_SCALE = 0.5
 LAYOUT_MINIMUM_FONT_SIZE = 6.0
-LAYOUT_NOTE_MARGIN = 20.0
+LAYOUT_COMPACT_MINIMUM_FONT_SIZE = 3.0
+UNMEASURED_LETTERING_SIZE = 16.0
+ENCLOSURE_PIXELS_PER_POINT = 2.0
+ENCLOSURE_MAX_PIXELS = 4_000_000
+ENCLOSURE_COLOR_TOLERANCE = 16
+ENCLOSURE_EDGE_INSET = 1.5
+ENCLOSURE_HEIGHT_FRACTIONS = (1.0, 0.85, 0.7, 0.55, 0.4)
 PDF_POINTS_PER_REM = 12.0
 LETTERING_ITALIC_SHEAR = 0.2
 LETTERING_TEXT_MATRIX_PATTERN = (
@@ -28,8 +46,9 @@ Return JSON with a placements array. Each placement contains:
 - eraseRegions: an array of tight x, y, width, height boxes covering the ORIGINAL
   lettering only. Avoid bubble borders, panel borders, illustrations and faces.
 - fontIndex: an index present in fontIndices for EVERY span in this placement.
-  fontIndices are verified glyph coverage, not style suggestions. If grouped
-- fontSize: a positive number in PDF points.
+  fontIndices indicate verified glyph coverage.
+- fontSize: return null if any grouped span has fitToBox=true. The renderer
+  measures the translated text in the boundingBox. Otherwise give a size in PDF points.
 - textColor and backgroundColor: #RRGGBB colors matching the original region.
 - alignment: left, center, right, or justify.
 - bold and italic: booleans matching the source emphasis.
@@ -42,9 +61,10 @@ space for the COMPLETE translated text and padding. Preserve the source reading
 order, titles,
 sound-effect emphasis, centered dialogue and contrasting caption styles.
 
-The renderer clears eraseRegions with a SOLID backgroundColor: select small text
-areas with locally uniform backgrounds, not large artwork regions. It cannot
-inpaint illustrations. Choose only an available fontIndex; do not invent fonts.
+When preserving source style, the renderer samples the page around each
+eraseRegion to fill the erased lettering. Select small text areas with locally
+uniform backgrounds, not large artwork regions. The renderer cannot inpaint
+illustrations. Choose only an available fontIndex; do not invent fonts.
 """
 DEFAULT_FONT_FAMILY_FALLBACKS = ("Noto Sans JP", "Noto Sans", "Roboto", "Montserrat")
 FONT_SELECTION_PROMPT = """You are choosing fonts and uniform line-size adjustments for a translated PDF.

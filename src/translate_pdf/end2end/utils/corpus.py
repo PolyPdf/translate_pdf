@@ -31,86 +31,84 @@ def entries(value: object) -> list[object]:
 
 def load_cases(manifest: Path) -> list[BenchmarkCase]:
     root = mapping(json.loads(manifest.read_text(encoding="utf-8")))
-    cases: list[BenchmarkCase] = []
-    for item in entries(root.get("cases")):
-        raw = mapping(item)
-        name = text(raw.get("name"))
-        if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) is None:
-            raise ValueError(
-                "Case names must contain lowercase letters, digits, hyphens or underscores"
-            )
-        pdf = (manifest.parent / text(raw.get("pdf"))).resolve()
-        if (
-            not pdf.is_relative_to(manifest.parent.resolve())
-            or pdf.suffix.lower() != ".pdf"
-        ):
-            raise ValueError("Input PDFs must be inside the case directory")
-        pages: list[ReferencePage] = []
-        for page in entries(raw.get("pages")):
-            value = mapping(page)
-            source = text(value.get("source"))
-            translations = tuple(
-                text(item) for item in entries(value.get("translations"))
-            )
-            if (
-                not translations
-                or not tokenize(source)
-                or any(not tokenize(item) for item in translations)
-            ):
-                raise ValueError(
-                    "Reference pages need source and expected translation words"
-                )
-            required = tuple(
-                text(item) for item in entries(value.get("required_terms", []))
-            )
-            for term in required:
-                if not tokenize(term) or not all(
-                    _contains(reference, term) for reference in translations
-                ):
-                    raise ValueError(
-                        "Required terms must occur in every accepted translation"
-                    )
-            pages.append(ReferencePage(source, translations, required))
-        groups = tuple(
-            tuple(text(word) for word in entries(group))
-            for group in entries(raw.get("synonyms", []))
-        )
-        synonym_map(groups)
-        if not pages:
-            raise ValueError("A case needs at least one reference page")
-        style = raw.get("style", "text")
-        artwork_sha256 = raw.get("artwork_sha256")
-        if artwork_sha256 is not None and (
-            not isinstance(artwork_sha256, str)
-            or re.fullmatch(r"[a-f0-9]{64}", artwork_sha256) is None
-            or style not in {"manga", "manhwa"}
-        ):
-            raise ValueError("Comic artwork must reference a SHA-256 digest")
-        if style not in (
-            "text",
-            "scanned",
-            "scientific",
-            "scientific-line",
-            "scientific-bar",
-            "manga",
-            "manhwa",
-            "vertical",
-        ):
-            raise ValueError("Unknown sample style")
-        cases.append(
-            BenchmarkCase(
-                name,
-                pdf,
-                OCRLanguage(text(raw.get("source_language"))),
-                tuple(pages),
-                groups,
-                cast(SampleStyle, style),
-                artwork_sha256,
-            )
-        )
+    case_directory = manifest.parent.resolve()
+    cases = [_load_case(item, case_directory) for item in entries(root.get("cases"))]
     if not cases or len({case.name for case in cases}) != len(cases):
         raise ValueError("A suite needs cases with unique names")
     return cases
+
+
+def _load_case(item: object, case_directory: Path) -> BenchmarkCase:
+    raw = mapping(item)
+    name = text(raw.get("name"))
+    if re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) is None:
+        raise ValueError(
+            "Case names must contain lowercase letters, digits, hyphens or underscores"
+        )
+    pdf = (case_directory / text(raw.get("pdf"))).resolve()
+    if not pdf.is_relative_to(case_directory) or pdf.suffix.lower() != ".pdf":
+        raise ValueError("Input PDFs must be inside the case directory")
+
+    pages = [
+        _load_reference_page(page)
+        for page in entries(raw.get("pages"))
+    ]
+    groups = tuple(
+        tuple(text(word) for word in entries(group))
+        for group in entries(raw.get("synonyms", []))
+    )
+    synonym_map(groups)
+    if not pages:
+        raise ValueError("A case needs at least one reference page")
+
+    style = raw.get("style", "text")
+    artwork_sha256 = raw.get("artwork_sha256")
+    if artwork_sha256 is not None and (
+        not isinstance(artwork_sha256, str)
+        or re.fullmatch(r"[a-f0-9]{64}", artwork_sha256) is None
+        or style not in {"manga", "manhwa"}
+    ):
+        raise ValueError("Comic artwork must reference a SHA-256 digest")
+    if style not in (
+        "text",
+        "scanned",
+        "scientific",
+        "scientific-line",
+        "scientific-bar",
+        "manga",
+        "manhwa",
+        "vertical",
+    ):
+        raise ValueError("Unknown sample style")
+    return BenchmarkCase(
+        name,
+        pdf,
+        OCRLanguage(text(raw.get("source_language"))),
+        tuple(pages),
+        groups,
+        cast(SampleStyle, style),
+        artwork_sha256,
+    )
+
+
+def _load_reference_page(value: object) -> ReferencePage:
+    raw = mapping(value)
+    source = text(raw.get("source"))
+    translations = tuple(text(item) for item in entries(raw.get("translations")))
+    if (
+        not translations
+        or not tokenize(source)
+        or any(not tokenize(item) for item in translations)
+    ):
+        raise ValueError("Reference pages need source and expected translation words")
+
+    required = tuple(text(item) for item in entries(raw.get("required_terms", [])))
+    for term in required:
+        if not tokenize(term) or not all(
+            _contains(reference, term) for reference in translations
+        ):
+            raise ValueError("Required terms must occur in every accepted translation")
+    return ReferencePage(source, translations, required)
 
 
 def _contains(reference: str, term: str) -> bool:

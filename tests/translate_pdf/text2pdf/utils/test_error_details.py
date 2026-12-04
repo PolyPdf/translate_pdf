@@ -10,6 +10,19 @@ from translate_pdf.text2pdf.model.text2pdf_error import Text2PdfError
 from translate_pdf.text2pdf.utils.error_details import describe_text2pdf_error
 
 
+class ErrorWithDetails(RuntimeError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        pgcode: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.pgcode = pgcode
+
+
 def test_text2pdf_error_details_context_and_reuse() -> None:
     minimal = Text2PdfError(
         "safe reason", phase="render", error_type="ValueError", page=None, model=None, stack=()
@@ -43,13 +56,11 @@ def test_error_description_selects_safe_reason_sources() -> None:
 
     os_error = describe_text2pdf_error(OSError(13, "sensitive path"), phase="read")
     assert "errno: 13" in os_error.reason
-    status_error = RuntimeError("provider payload")
-    status_error.status_code = 503  # type: ignore[attr-defined]
+    status_error = ErrorWithDetails("provider payload", status_code=503)
     assert "HTTP 503" in describe_text2pdf_error(status_error, phase="llm").reason
-    sql_error = RuntimeError("database detail")
-    sql_error.pgcode = "23505"  # type: ignore[attr-defined]
+    sql_error = ErrorWithDetails("database detail", pgcode="23505")
     assert "SQLSTATE 23505" in describe_text2pdf_error(sql_error, phase="database").reason
-    sql_error.pgcode = "bad"  # type: ignore[attr-defined]
+    sql_error = ErrorWithDetails("database detail", pgcode="bad")
     assert "Unexpected failure" in describe_text2pdf_error(sql_error, phase="database").reason
 
 

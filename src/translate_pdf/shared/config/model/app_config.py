@@ -1,7 +1,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ....end2end.model.end2end_config import End2EndConfig
 from ....ocr2pdf.model.ocr_config import OCRConfig
 from ....ocr2pdf.model.ocr_provider_type import OcrProviderType
 from ....text2pdf.model.text2pdf_config import Text2PdfConfig
@@ -10,6 +9,7 @@ from ....translate.model.translation_provider_type import TranslationProviderTyp
 from ...file_context.model.constant import DEFAULT_INPUT_PATH
 from ...output.model.constant import DEFAULT_OUTPUT_PATH
 from .constant import DEFAULT_DOCUMENT_NAME, DEFAULT_TARGET_LANGUAGE
+from .end2end_config import End2EndConfig
 
 
 @dataclass(frozen=True)

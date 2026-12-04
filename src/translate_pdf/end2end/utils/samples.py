@@ -13,44 +13,79 @@ def build_sample_pdf(case: BenchmarkCase, persist: Callable[[bytes], None]) -> b
     artwork = load_sample_artwork(case.artwork_sha256) if case.artwork_sha256 else None
     with pymupdf.open() as document:
         for reference in case.pages:
-            height = 1560.0 if case.style == "manhwa" else 842.0
-            if artwork is not None:
-                image = pymupdf.Pixmap(artwork)
-                height = 595 * image.height / image.width
-            page = document.new_page(width=595, height=height)
-            if case.style in {"manga", "manhwa"}:
-                _comic(
-                    page, reference.source.splitlines(), case.style == "manga", artwork
-                )
-            elif case.style in {"scientific-line", "scientific-bar"}:
-                render_scientific_paper(
-                    page, reference.source, bars=case.style == "scientific-bar"
-                )
-            elif case.style == "vertical":
-                for index, line in enumerate(reference.source.splitlines()):
-                    _vertical(page, line, 470 - index * 100, 90, 22, 26)
-            elif case.style == "scientific":
-                heading, _, body = reference.source.partition("\n")
-                _textbox(page, pymupdf.Rect(48, 50, 547, 100), heading, "tibo", 20)
-                page.draw_line((48, 103), (547, 103), color=(0.2, 0.3, 0.4), width=1)
-                _textbox(page, pymupdf.Rect(48, 125, 547, 790), body, "tiro", 13)
-            else:
-                font = "japan" if case.source_language.value == "jpn" else "helv"
-                _textbox(
-                    page, pymupdf.Rect(48, 72, 547, 760), reference.source, font, 16
-                )
-        if case.style == "scanned":
-            with pymupdf.open() as scanned:
-                for page in document:
-                    target = scanned.new_page(
-                        width=page.rect.width, height=page.rect.height
-                    )
-                    target.insert_image(target.rect, pixmap=page.get_pixmap(dpi=160))
-                content = scanned.tobytes(garbage=4, deflate=True, no_new_id=True)
-        else:
-            content = document.tobytes(garbage=4, deflate=True, no_new_id=True)
+            page = document.new_page(width=595, height=_sample_page_height(case, artwork))
+            _render_sample_page(page, case, reference.source, artwork)
+        content = _serialize_sample(document, case.style == "scanned")
     persist(content)
     return content
+
+
+def _sample_page_height(case: BenchmarkCase, artwork: bytes | None) -> float:
+    if artwork is None:
+        return 1560.0 if case.style == "manhwa" else 842.0
+    image = pymupdf.Pixmap(artwork)
+    return 595 * image.height / image.width
+
+
+def _render_sample_page(
+    page: pymupdf.Page,
+    case: BenchmarkCase,
+    source: str,
+    artwork: bytes | None,
+) -> None:
+    if case.style in {"manga", "manhwa"}:
+        _comic(page, source.splitlines(), case.style == "manga", artwork)
+        return
+    if _render_scientific_chart(page, case, source):
+        return
+    if case.style == "vertical":
+        _render_vertical_sample(page, source)
+        return
+    if case.style == "scientific":
+        _render_scientific_text(page, source)
+        return
+    _render_regular_sample(page, case, source)
+
+
+def _render_scientific_chart(
+    page: pymupdf.Page, case: BenchmarkCase, source: str
+) -> bool:
+    if case.style not in {"scientific-line", "scientific-bar"}:
+        return False
+    render_scientific_paper(page, source, bars=case.style == "scientific-bar")
+    return True
+
+
+def _render_vertical_sample(page: pymupdf.Page, source: str) -> None:
+    for index, line in enumerate(source.splitlines()):
+        _vertical(page, line, 470 - index * 100, 90, 22, 26)
+
+
+def _render_scientific_text(page: pymupdf.Page, source: str) -> None:
+    heading, _, body = source.partition("\n")
+    _textbox(page, pymupdf.Rect(48, 50, 547, 100), heading, "tibo", 20)
+    page.draw_line((48, 103), (547, 103), color=(0.2, 0.3, 0.4), width=1)
+    _textbox(page, pymupdf.Rect(48, 125, 547, 790), body, "tiro", 13)
+
+
+def _render_regular_sample(
+    page: pymupdf.Page, case: BenchmarkCase, source: str
+) -> None:
+    font = "japan" if case.source_language.value == "jpn" else "helv"
+    _textbox(page, pymupdf.Rect(48, 72, 547, 760), source, font, 16)
+
+
+def _serialize_sample(document: pymupdf.Document, scanned: bool) -> bytes:
+    if not scanned:
+        return document.tobytes(garbage=4, deflate=True, no_new_id=True)
+    with pymupdf.open() as scanned_document:
+        for page_number in range(document.page_count):
+            page = document.load_page(page_number)
+            target = scanned_document.new_page(
+                width=page.rect.width, height=page.rect.height
+            )
+            target.insert_image(target.rect, pixmap=page.get_pixmap(dpi=160))
+        return scanned_document.tobytes(garbage=4, deflate=True, no_new_id=True)
 
 
 def _textbox(
@@ -95,47 +130,62 @@ def _comic(
         _illustrated_comic(page, lines, manga, artwork)
         return
     for index, line in enumerate(lines):
-        if manga:
-            x, y, width, height = (
-                310 - (index % 2) * 285,
-                24 + (index // 2) * 400,
-                260,
-                380,
-            )
-            background = (0.94, 0.94, 0.94)
-        else:
-            x, y, width, height = 28, 24 + index * 385, 539, 345
-            background = (0.87, 0.93, 0.98) if index % 2 else (0.98, 0.91, 0.86)
-        panel = pymupdf.Rect(x, y, x + width, y + height)
-        page.draw_rect(panel, color=(0.1, 0.1, 0.15), fill=background, width=2)
-        center = x + width * 0.32
-        page.draw_circle(
-            (center, y + height - 102), 30, color=(0.1, 0.1, 0.15), fill=(1, 0.95, 0.87)
+        _comic_panel(page, line, index, manga)
+
+
+def _comic_panel(
+    page: pymupdf.Page,
+    line: str,
+    index: int,
+    manga: bool,
+) -> None:
+    x, y, width, height, background = _comic_panel_geometry(index, manga)
+    page.draw_rect(
+        pymupdf.Rect(x, y, x + width, y + height),
+        color=(0.1, 0.1, 0.15),
+        fill=background,
+        width=2,
+    )
+    center = x + width * 0.32
+    page.draw_circle(
+        (center, y + height - 102), 30, color=(0.1, 0.1, 0.15), fill=(1, 0.95, 0.87)
+    )
+    page.draw_line(
+        (center, y + height - 72),
+        (center, y + height - 16),
+        color=(0.15, 0.2, 0.3),
+        width=16,
+    )
+    page.draw_circle((center - 10, y + height - 105), 2, fill=(0, 0, 0))
+    page.draw_circle((center + 10, y + height - 105), 2, fill=(0, 0, 0))
+    bubble = pymupdf.Rect(x + 18, y + 15, x + width - 18, y + (245 if manga else 140))
+    page.draw_oval(bubble, color=(0.1, 0.1, 0.15), fill=(1, 1, 1), width=1.5)
+    if manga:
+        _vertical(page, line, bubble.x1 - 65, bubble.y0 + 30, 15, 17)
+    else:
+        _textbox(
+            page,
+            pymupdf.Rect(bubble.x0 + 40, bubble.y0 + 30, bubble.x1 - 40, bubble.y1 - 15),
+            line,
+            "helv",
+            15,
         )
-        page.draw_line(
-            (center, y + height - 72),
-            (center, y + height - 16),
-            color=(0.15, 0.2, 0.3),
-            width=16,
+
+
+def _comic_panel_geometry(
+    index: int,
+    manga: bool,
+) -> tuple[float, float, float, float, tuple[float, float, float]]:
+    if manga:
+        return (
+            310 - (index % 2) * 285,
+            24 + (index // 2) * 400,
+            260,
+            380,
+            (0.94, 0.94, 0.94),
         )
-        page.draw_circle((center - 10, y + height - 105), 2, fill=(0, 0, 0))
-        page.draw_circle((center + 10, y + height - 105), 2, fill=(0, 0, 0))
-        bubble = pymupdf.Rect(
-            x + 18, y + 15, x + width - 18, y + (245 if manga else 140)
-        )
-        page.draw_oval(bubble, color=(0.1, 0.1, 0.15), fill=(1, 1, 1), width=1.5)
-        if manga:
-            _vertical(page, line, bubble.x1 - 65, bubble.y0 + 30, 15, 17)
-        else:
-            _textbox(
-                page,
-                pymupdf.Rect(
-                    bubble.x0 + 40, bubble.y0 + 30, bubble.x1 - 40, bubble.y1 - 15
-                ),
-                line,
-                "helv",
-                15,
-            )
+    background = (0.87, 0.93, 0.98) if index % 2 else (0.98, 0.91, 0.86)
+    return 28, 24 + index * 385, 539, 345, background
 
 
 def _illustrated_comic(
@@ -144,40 +194,57 @@ def _illustrated_comic(
     page.insert_image(page.rect, stream=artwork)
     width, height = page.rect.width, page.rect.height
     for index, line in enumerate(lines):
-        if manga:
-            left = (0.505 if index % 2 == 0 else 0.005) * width
-            top = (0.005 + (index // 2) * 0.5) * height
-            bubble = pymupdf.Rect(
-                left + width * 0.33,
-                top + height * 0.02,
-                left + width * 0.482,
-                top + height * 0.19,
-            )
-        else:
-            top = height * index / 4
-            bubble = pymupdf.Rect(
-                width * 0.32, top + height * 0.008, width * 0.955, top + height * 0.058
-            )
+        bubble = _illustrated_bubble(index, width, height, manga)
         page.draw_oval(bubble, color=(0.08, 0.08, 0.1), fill=(1, 1, 1), width=1.2)
         if manga:
-            size, spacing = 14.0, 17.0
-            columns = 2 if len(line) > 8 else 1
-            rows = (len(line) + columns - 1) // columns
-            x = bubble.x0 + bubble.width / 2 - size / 2 + (columns - 1) * spacing / 2
-            y = bubble.y0 + (bubble.height - rows * spacing) / 2 + size
-            _vertical(page, line, x, y, size, spacing, rows)
+            _illustrated_manga_text(page, bubble, line)
         else:
-            available = page.insert_textbox(
-                pymupdf.Rect(
-                    bubble.x0 + 22,
-                    bubble.y0 + bubble.height / 2 - 10,
-                    bubble.x1 - 22,
-                    bubble.y1 - 6,
-                ),
-                line,
-                fontname="helv",
-                fontsize=14,
-                align=pymupdf.TEXT_ALIGN_CENTER,
-            )
-            if available < 0:
-                raise ValueError("Comic dialogue does not fit its speech bubble")
+            _illustrated_comic_text(page, bubble, line)
+
+
+def _illustrated_bubble(
+    index: int, width: float, height: float, manga: bool
+) -> pymupdf.Rect:
+    if manga:
+        left = (0.505 if index % 2 == 0 else 0.005) * width
+        top = (0.005 + (index // 2) * 0.5) * height
+        return pymupdf.Rect(
+            left + width * 0.33,
+            top + height * 0.02,
+            left + width * 0.482,
+            top + height * 0.19,
+        )
+    top = height * index / 4
+    return pymupdf.Rect(
+        width * 0.32, top + height * 0.008, width * 0.955, top + height * 0.058
+    )
+
+
+def _illustrated_manga_text(
+    page: pymupdf.Page, bubble: pymupdf.Rect, line: str
+) -> None:
+    size, spacing = 14.0, 17.0
+    columns = 2 if len(line) > 8 else 1
+    rows = (len(line) + columns - 1) // columns
+    x = bubble.x0 + bubble.width / 2 - size / 2 + (columns - 1) * spacing / 2
+    y = bubble.y0 + (bubble.height - rows * spacing) / 2 + size
+    _vertical(page, line, x, y, size, spacing, rows)
+
+
+def _illustrated_comic_text(
+    page: pymupdf.Page, bubble: pymupdf.Rect, line: str
+) -> None:
+    available = page.insert_textbox(
+        pymupdf.Rect(
+            bubble.x0 + 22,
+            bubble.y0 + bubble.height / 2 - 10,
+            bubble.x1 - 22,
+            bubble.y1 - 6,
+        ),
+        line,
+        fontname="helv",
+        fontsize=14,
+        align=pymupdf.TEXT_ALIGN_CENTER,
+    )
+    if available < 0:
+        raise ValueError("Comic dialogue does not fit its speech bubble")

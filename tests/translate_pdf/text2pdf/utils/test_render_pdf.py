@@ -15,6 +15,7 @@ from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.shared.litellm.utils.token_usage import empty_token_usage
 from translate_pdf.text2pdf.model.font_asset import FontAsset
 from translate_pdf.text2pdf.model.line_span import LineSpan
+from translate_pdf.text2pdf.model.pillow_font_metrics import PillowFontMetrics
 from translate_pdf.text2pdf.model.resolved_font import ResolvedFont
 from translate_pdf.text2pdf.model.text2pdf_config import Text2PdfConfig
 from translate_pdf.text2pdf.model.text_line import TextLine
@@ -43,10 +44,26 @@ class FakeMetrics:
         return len(text) * self.width * fontsize / 10
 
 
+class FakePillowMetrics:
+    def getlength(self, text: str) -> float:
+        return len(text) * 3
+
+    def getmetrics(self) -> tuple[int, int]:
+        return 30, 0
+
+
 def _resolved_font(
-    name: str = "mock", *, supported: bool = True, width: float = 5, pillow: object = None
+    name: str = "mock",
+    *,
+    supported: bool = True,
+    width: float = 5,
+    pillow: PillowFontMetrics | None = None,
 ) -> ResolvedFont:
-    return ResolvedFont(name, FakeMetrics(supported=supported, width=width), pillow)  # type: ignore[arg-type]
+    return ResolvedFont(
+        name,
+        FakeMetrics(supported=supported, width=width),
+        pillow,
+    )
 
 
 def _metadata(
@@ -127,8 +144,9 @@ def test_build_text_lines_groups_spans_and_checks_alignment() -> None:
     assert lines[0].translated_text == "Bonjour matin"
     assert lines[0].font_family == "Arial"
     assert lines[1].translated_text == "one"
+    mismatched_page = TranslatedPageMetadata(2, [_translated("wrong", "x")] * 5)
     with pytest.raises(ValueError, match="differs"):
-        render_pdf._build_text_lines(ocr, TranslatedPageMetadata(2, [_translated("wrong", "x")] * 5))
+        render_pdf._build_text_lines(ocr, mismatched_page)
 
     first = LineSpan(_metadata("A", x=0, y=0, width=10, height=10), _translated("A", "1"))
     near = LineSpan(_metadata("B", x=12, y=1, width=10, height=10), _translated("B", "2"))
@@ -164,6 +182,13 @@ def test_join_line_spans_spacing_and_font_family_votes() -> None:
         LineSpan(_metadata("b", x=2, width=2), _translated("b", "y")),
     ]
     assert render_pdf._join_line_span_text(with_space, translated=True) == "x y"
+
+    previous = LineSpan(_metadata("hello", x=0, width=20), _translated("hello", "hola"))
+    separated = LineSpan(_metadata("world", x=24, width=20), _translated("world", "mundo"))
+    touching = LineSpan(_metadata("world", x=21, width=20), _translated("world", "mundo"))
+    assert render_pdf._needs_span_separator(previous, separated, "hello", "world")
+    assert not render_pdf._needs_span_separator(previous, touching, "hello", "world")
+    assert not render_pdf._needs_span_separator(previous, separated, "", "world")
 
 
 def test_vertical_bounds_and_horizontal_collision_regions() -> None:
@@ -320,7 +345,11 @@ def test_font_name_resolution_and_measurement(tmp_path: Path, monkeypatch: pytes
     assert render_pdf._available_font_resource_name(page, 4) == "TPDF4_"
     assert render_pdf._find_embedded_font(document, page, "absent") is None
     assert render_pdf._text_width(_resolved_font(width=8), "ab\nabc", 10) == 24
-    assert render_pdf._text_width(_resolved_font(pillow=SimpleNamespace(getlength=lambda text: len(text) * 3)), "abc", 10) == 0.09  # type: ignore[arg-type]
+    assert render_pdf._text_width(
+        _resolved_font(pillow=FakePillowMetrics()),
+        "abc",
+        10,
+    ) == 0.09
     document.close()
 
 
@@ -338,8 +367,10 @@ def test_insert_text_retries_smaller_sizes_and_fails() -> None:
     page = FakePage([-1, 1])
     render_pdf._insert_text(page, pymupdf.Rect(0, 0, 10, 10), "text", font, 10, (0, 0, 0))
     assert page.sizes == [10, 9]
+    impossible_page = FakePage([-1] * 10)
+    impossible_box = pymupdf.Rect(0, 0, 1, 1)
     with pytest.raises(ValueError, match="cannot fit"):
-        render_pdf._insert_text(FakePage([-1] * 10), pymupdf.Rect(0, 0, 1, 1), "x", font, 0.1, (0, 0, 0))
+        render_pdf._insert_text(impossible_page, impossible_box, "x", font, 0.1, (0, 0, 0))
 
 
 def test_embedded_font_lookup_and_resolver_fallbacks(
@@ -541,7 +572,7 @@ def test_render_translated_pdf_routes_pages_and_reports_plans(
     changed = PageMetadata(1, [_metadata("hello")])
     changed_translation = TranslatedPageMetadata(1, [_translated("hello", "bonjour")])
     monkeypatch.setattr(render_pdf, "load_font_assets", lambda directory: ())
-    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args: {"mode": "visual"})
+    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args, **kwargs: {"mode": "visual"})
     visual_plans: list[dict[str, object]] = []
     render_pdf.render_translated_pdf(
         source_pdf,
@@ -555,10 +586,11 @@ def test_render_translated_pdf_routes_pages_and_reports_plans(
     assert visual_plans[0]["mode"] == "visual"
     assert visual_plans[0]["document_type"] == DocumentType.MANGA.value
 
-    class TextOnlyDocumentType:
-        uses_visual_layout = False
-        value = "text"
-
+    monkeypatch.setattr(
+        DocumentType,
+        "uses_visual_layout",
+        property(lambda document_type: False),
+    )
     monkeypatch.setattr(render_pdf, "_render_page", lambda *args: {"mode": "text"})
     text_plans: list[dict[str, object]] = []
     render_pdf.render_translated_pdf(
@@ -568,7 +600,7 @@ def test_render_translated_pdf_routes_pages_and_reports_plans(
         _translation_run(changed_translation),
         Text2PdfConfig(),
         translation_config=TranslationProviderConfig(model="translate/model"),
-        document_type=TextOnlyDocumentType(),  # type: ignore[arg-type]
+        document_type=DocumentType.MANGA,
         on_page_plan=lambda number, plan: text_plans.append(plan),
     )
     assert text_plans[0]["mode"] == "text"
@@ -585,34 +617,50 @@ def test_render_translated_pdf_validates_pages_and_cleans_failed_exports(
     output_pdf = tmp_path / "result.pdf"
     page = PageMetadata(1, [_metadata("hello")])
     translated = TranslatedPageMetadata(1, [_translated("hello", "salut")])
+    config = Text2PdfConfig()
+    successful_ocr = _ocr_run(page)
+    successful_translation = _translation_run(translated)
+    failed_ocr = _ocr_run(page, success=False)
+    failed_translation = _translation_run(translated, success=False)
     with pytest.raises(ValueError, match="OCR step"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page, success=False), _translation_run(translated), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, failed_ocr, successful_translation, config)
     with pytest.raises(ValueError, match="Translation step"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(translated, success=False), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, successful_ocr, failed_translation, config)
+    mismatched_page_translation_run = _translation_run(TranslatedPageMetadata(2, []))
     with pytest.raises(ValueError, match="page sets"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(TranslatedPageMetadata(2, [])), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, successful_ocr, mismatched_page_translation_run, config)
     page_two = PageMetadata(2, [_metadata("hello")])
     translation_two = TranslatedPageMetadata(2, [_translated("hello", "salut")])
+    outside_page_ocr_run = _ocr_run(page_two)
+    outside_page_translation_run = _translation_run(translation_two)
     with pytest.raises(Exception, match="Page number is outside"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page_two), _translation_run(translation_two), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, outside_page_ocr_run, outside_page_translation_run, config)
+    empty_page_translation_run = _translation_run(TranslatedPageMetadata(1, []))
     with pytest.raises(Exception, match="span counts"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(TranslatedPageMetadata(1, [])), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, successful_ocr, empty_page_translation_run, config)
+    wrong_source_translation_run = _translation_run(
+        TranslatedPageMetadata(1, [_translated("wrong", "x")])
+    )
     with pytest.raises(Exception, match="source text differs"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(TranslatedPageMetadata(1, [_translated("wrong", "x")])), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, successful_ocr, wrong_source_translation_run, config)
 
     monkeypatch.setattr(render_pdf, "load_font_assets", lambda directory: ())
-    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args: (_ for _ in ()).throw(RuntimeError("render failed")))
+    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("render failed")))
+    render_failure_ocr_run = _ocr_run(page)
+    render_failure_translation_run = _translation_run(translated)
     with pytest.raises(Exception, match="Unexpected failure"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(translated), Text2PdfConfig())
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, render_failure_ocr_run, render_failure_translation_run, config)
     assert not output_pdf.exists()
 
-    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args: {"mode": "visual"})
+    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args, **kwargs: {"mode": "visual"})
 
     def callback_error(page_number: int, plan: dict[str, object]) -> None:
         raise RuntimeError("callback failed")
 
+    callback_ocr_run = _ocr_run(page)
+    callback_translation_run = _translation_run(translated)
     with pytest.raises(Exception, match="persist page plan"):
-        render_pdf.render_translated_pdf(source_pdf, output_pdf, _ocr_run(page), _translation_run(translated), Text2PdfConfig(), on_page_plan=callback_error)
+        render_pdf.render_translated_pdf(source_pdf, output_pdf, callback_ocr_run, callback_translation_run, config, on_page_plan=callback_error)
 
 
 def test_render_translated_pdf_handles_optional_callbacks_and_font_asset_cache(
@@ -627,6 +675,11 @@ def test_render_translated_pdf_handles_optional_callbacks_and_font_asset_cache(
     output_pdf = tmp_path / "result.pdf"
     unchanged_page = PageMetadata(1, [_metadata("same")])
     unchanged_translation = TranslatedPageMetadata(1, [_translated("same", "same")])
+    monkeypatch.setattr(
+        DocumentType,
+        "uses_visual_layout",
+        property(lambda document_type: False),
+    )
     render_pdf.render_translated_pdf(
         source_pdf,
         output_pdf,
@@ -658,16 +711,21 @@ def test_render_translated_pdf_handles_optional_callbacks_and_font_asset_cache(
         load_calls += 1
         return assets
 
-    def render_text_page(*args: object) -> dict[str, object]:
-        seen_assets.append(args[6])  # type: ignore[arg-type]
+    def render_text_page(
+        document: pymupdf.Document,
+        page: pymupdf.Page,
+        ocr_page: PageMetadata,
+        translated_page: TranslatedPageMetadata,
+        config: Text2PdfConfig,
+        font_assets: tuple[FontAsset, ...],
+        font_assets_by_family: dict[str, FontAsset],
+        font_llm_config: LlmConfig,
+    ) -> dict[str, object]:
+        seen_assets.append(font_assets_by_family)
         return {"mode": "text"}
 
     monkeypatch.setattr(render_pdf, "load_font_assets", load_assets)
     monkeypatch.setattr(render_pdf, "_render_page", render_text_page)
-
-    class TextOnlyDocumentType:
-        uses_visual_layout = False
-        value = "text"
 
     render_pdf.render_translated_pdf(
         source_pdf,
@@ -675,14 +733,14 @@ def test_render_translated_pdf_handles_optional_callbacks_and_font_asset_cache(
         ocr_run,
         translation_run,
         Text2PdfConfig(font_family="Arial"),
-        document_type=TextOnlyDocumentType(),  # type: ignore[arg-type]
+        document_type=DocumentType.MANGA,
     )
     assert load_calls == 1
     assert len(seen_assets) == 2
     assert seen_assets[0]["arial"] is assets[0]
     assert seen_assets[1] is seen_assets[0]
 
-    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args: {"mode": "visual"})
+    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args, **kwargs: {"mode": "visual"})
     render_pdf.render_translated_pdf(
         source_pdf,
         output_pdf,
@@ -709,7 +767,7 @@ def test_render_translated_pdf_preserves_existing_error_and_logs_cleanup_failure
         raise failure
 
     monkeypatch.setattr(render_pdf, "describe_text2pdf_error", lambda error, **kwargs: error)
-    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args: {"mode": "visual"})
+    monkeypatch.setattr(render_pdf, "render_visual_page", lambda *args, **kwargs: {"mode": "visual"})
     original_unlink = Path.unlink
 
     def fail_export_cleanup(path: Path, *, missing_ok: bool = False) -> None:
@@ -718,13 +776,16 @@ def test_render_translated_pdf_preserves_existing_error_and_logs_cleanup_failure
         original_unlink(path, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", fail_export_cleanup)
+    ocr_run = _ocr_run(page)
+    translation_run = _translation_run(translated)
+    config = Text2PdfConfig(font_family="Arial")
     with pytest.raises(RuntimeError, match="same failure") as raised:
         render_pdf.render_translated_pdf(
             source_pdf,
             output_pdf,
-            _ocr_run(page),
-            _translation_run(translated),
-            Text2PdfConfig(font_family="Arial"),
+            ocr_run,
+            translation_run,
+            config,
             on_page_plan=callback,
         )
     assert raised.value is failure
@@ -858,28 +919,29 @@ def test_resolver_and_font_coverage_error_fallbacks(
         "pdf_font",
         property(lambda self: FakeMetrics(supported=True)),
     )
+    unsupported_font = _resolved_font(supported=False)
+    font_cache: dict[str, ResolvedFont] = {}
     with pytest.raises(ValueError, match="No available font"):
         render_pdf._ensure_font_coverage(
             page,
-            _resolved_font(supported=False),
+            unsupported_font,
             "text",
             0,
             {"covering": covering_asset},
-            {},
+            font_cache,
         )
-
-    class UnusablePage:
-        def get_fonts(self, *, full: bool) -> list[tuple[object, ...]]:
-            return []
-
-        def insert_font(self, **kwargs: object) -> int:
-            raise RuntimeError("cannot reuse embedded font")
 
     monkeypatch.setattr(render_pdf, "_find_embedded_font", lambda *args: b"font")
     monkeypatch.setattr(render_pdf, "_available_font_resource_name", lambda *args: "embedded")
+    def fail_insert_font(page: pymupdf.Page, **kwargs: object) -> int:
+        raise RuntimeError("cannot reuse embedded font")
+
+    monkeypatch.setattr(pymupdf.Page, "insert_font", fail_insert_font)
     assert (
-        render_pdf._resolve_font(document, UnusablePage(), "Embedded", 0, {}).resource_name
+        render_pdf._resolve_font(
+            document, page, "Embedded", 0, {}
+        ).resource_name
         == "japan"
-    )  # type: ignore[arg-type]
+    )
     document.close()
 

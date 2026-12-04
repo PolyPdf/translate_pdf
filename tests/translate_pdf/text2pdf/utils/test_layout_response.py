@@ -10,6 +10,7 @@ from translate_pdf.text2pdf.utils.layout_response import (
     _integer,
     _mapping,
     _number,
+    _parse_font_size,
     build_layout_response_format,
     parse_layout_placements,
 )
@@ -41,7 +42,8 @@ def test_layout_response_format_and_valid_placement() -> None:
     assert result[0].span_ids == (1,)
     assert result[0].bounding_box == BoundingBox(12, 22, 20, 5)
     assert result[0].erase_regions == (BoundingBox(11, 21, 4, 1),)
-    assert result[0].italic and not result[0].bold
+    assert result[0].italic
+    assert not result[0].bold
 
 
 @pytest.mark.parametrize(
@@ -105,3 +107,6 @@ def test_layout_response_helper_validation() -> None:
         _boolean(1)
     with pytest.raises(ValueError):
         _color("#fff")
+    with pytest.raises(ValueError, match="omitted fontSize"):
+        _parse_font_size({}, BOUNDS)
+    assert _parse_font_size({"fontSize": None}, BOUNDS) == 16

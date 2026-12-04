@@ -108,7 +108,17 @@ class LlmOcrProvider(OcrProvider):
             )
             try:
                 fallback = RapidOCRProvider().extract_page(page, ocr_config)
-            except Exception as fallback_error:  # noqa: BLE001
+            except (
+                AssertionError,
+                ImportError,
+                IndexError,
+                KeyError,
+                OSError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+                pymupdf.mupdf.FzErrorBase,
+            ) as fallback_error:
                 raise LlmOcrResponseError(
                     "LLM OCR response was invalid and RapidOCR fallback failed "
                     f"error_type: {type(fallback_error).__name__}",

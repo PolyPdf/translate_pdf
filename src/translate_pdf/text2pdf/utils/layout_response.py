@@ -4,11 +4,13 @@ from math import isfinite
 from typing import Literal, cast
 
 from ...ocr2pdf.model.metadata import BoundingBox
-from ..model.constant import LAYOUT_COORDINATE_SCALE
+from ..model.constant import LAYOUT_COORDINATE_SCALE, UNMEASURED_LETTERING_SIZE
 from ..model.layout_placement import LayoutPlacement
 
 
-def build_layout_response_format(font_count: int) -> dict[str, object]:
+def build_layout_response_format(
+    font_count: int, *, fit_all_to_box: bool = False
+) -> dict[str, object]:
     box_schema = {
         "type": "object",
         "properties": {
@@ -23,7 +25,11 @@ def build_layout_response_format(font_count: int) -> dict[str, object]:
         "boundingBox": box_schema,
         "eraseRegions": {"type": "array", "items": box_schema, "minItems": 1},
         "fontIndex": {"type": "integer", "minimum": 0, "maximum": font_count - 1},
-        "fontSize": {"type": "number", "exclusiveMinimum": 0},
+        "fontSize": (
+            {"type": "null"}
+            if fit_all_to_box
+            else {"type": ["number", "null"], "exclusiveMinimum": 0}
+        ),
         "textColor": {"type": "string"},
         "backgroundColor": {"type": "string"},
         "alignment": {"type": "string", "enum": ["left", "center", "right", "justify"]},
@@ -72,51 +78,70 @@ def parse_layout_placements(
     placements: list[LayoutPlacement] = []
     seen: set[int] = set()
     for entry in entries:
-        item = _mapping(entry)
-        raw_ids = item.get("spanIds")
-        if not isinstance(raw_ids, list) or not raw_ids:
-            raise ValueError("Each placement must reference source spans")
-        ids = tuple(_integer(value) for value in raw_ids)
-        if len(set(ids)) != len(ids) or any(
-            value not in expected_ids or value in seen for value in ids
-        ):
-            raise ValueError("Page layout contains unknown or repeated source span IDs")
-        seen.update(ids)
-        font_index = _integer(item.get("fontIndex"))
-        if not 0 <= font_index < font_count:
-            raise ValueError("Page layout selected an unavailable font")
-        size = _number(item.get("fontSize"))
-        if not 1 <= size <= max(bounds.width, bounds.height):
-            raise ValueError("Page layout font size is outside the page limits")
-        alignment = item.get("alignment")
-        if alignment not in ("left", "center", "right", "justify"):
-            raise ValueError("Page layout has invalid text alignment")
-        rotation = _integer(item.get("rotation"))
-        if rotation not in (0, 90, 180, 270):
-            raise ValueError("Page layout has invalid rotation")
-        erase_regions = item.get("eraseRegions")
-        if not isinstance(erase_regions, list) or not erase_regions:
-            raise ValueError("Page layout must include original lettering regions")
         placements.append(
-            LayoutPlacement(
-                span_ids=ids,
-                bounding_box=_box(item.get("boundingBox"), bounds),
-                erase_regions=tuple(_box(region, bounds) for region in erase_regions),
-                font_index=font_index,
-                font_size=size,
-                text_color=_color(item.get("textColor")),
-                background_color=_color(item.get("backgroundColor")),
-                alignment=cast(
-                    Literal["left", "center", "right", "justify"], alignment
-                ),
-                bold=_boolean(item.get("bold")),
-                italic=_boolean(item.get("italic")),
-                rotation=rotation,
-            )
+            _parse_placement(entry, expected_ids, seen, bounds, font_count)
         )
     if seen != expected_ids:
         raise ValueError("Page layout omitted source spans")
     return placements
+
+
+def _parse_placement(
+    entry: object,
+    expected_ids: set[int],
+    seen: set[int],
+    bounds: BoundingBox,
+    font_count: int,
+) -> LayoutPlacement:
+    item = _mapping(entry)
+    raw_ids = item.get("spanIds")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise ValueError("Each placement must reference source spans")
+    ids = tuple(_integer(value) for value in raw_ids)
+    if len(set(ids)) != len(ids) or any(
+        value not in expected_ids or value in seen for value in ids
+    ):
+        raise ValueError("Page layout contains unknown or repeated source span IDs")
+    font_index = _integer(item.get("fontIndex"))
+    if not 0 <= font_index < font_count:
+        raise ValueError("Page layout selected an unavailable font")
+    font_size = _parse_font_size(item, bounds)
+    alignment = item.get("alignment")
+    if alignment not in ("left", "center", "right", "justify"):
+        raise ValueError("Page layout has invalid text alignment")
+    rotation = _integer(item.get("rotation"))
+    if rotation not in (0, 90, 180, 270):
+        raise ValueError("Page layout has invalid rotation")
+    erase_regions = item.get("eraseRegions")
+    if not isinstance(erase_regions, list) or not erase_regions:
+        raise ValueError("Page layout must include original lettering regions")
+    placement = LayoutPlacement(
+        span_ids=ids,
+        bounding_box=_box(item.get("boundingBox"), bounds),
+        erase_regions=tuple(_box(region, bounds) for region in erase_regions),
+        font_index=font_index,
+        font_size=font_size,
+        text_color=_color(item.get("textColor")),
+        background_color=_color(item.get("backgroundColor")),
+        alignment=cast(Literal["left", "center", "right", "justify"], alignment),
+        bold=_boolean(item.get("bold")),
+        italic=_boolean(item.get("italic")),
+        rotation=rotation,
+    )
+    seen.update(ids)
+    return placement
+
+
+def _parse_font_size(item: dict[str, object], bounds: BoundingBox) -> float:
+    if "fontSize" not in item:
+        raise ValueError("Page layout omitted fontSize")
+    value = item["fontSize"]
+    if value is None:
+        return UNMEASURED_LETTERING_SIZE
+    size = _number(value)
+    if not 1 <= size <= max(bounds.width, bounds.height):
+        raise ValueError("Page layout font size is outside the page limits")
+    return size
 
 
 def _mapping(value: object) -> dict[str, object]:

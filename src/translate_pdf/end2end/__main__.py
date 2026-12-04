@@ -25,11 +25,15 @@ def main() -> int:
         report = run_suite(config)
         return 0 if report["passed"] else 1
     except End2EndSetupError as error:
-        logging.getLogger(__name__).error("%s", error)
+        logging.getLogger(__name__).exception(
+            "End-to-end setup failed error_type: %s",
+            type(error).__name__,
+        )
         return 2
-    except Exception as error:  # noqa: BLE001 - command boundary returns an infrastructure exit code
-        logging.getLogger(__name__).error(
-            "End-to-end suite failed error_type: %s", type(error).__name__
+    except Exception as error:
+        logging.getLogger(__name__).exception(
+            "End-to-end suite failed error_type: %s",
+            type(error).__name__,
         )
         return 2
 

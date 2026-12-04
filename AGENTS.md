@@ -3,9 +3,23 @@
 ## General files
 
 - Never modify the README unless asked
+- Never suppress or bypass SonarQube, linting, formatting, or type-checking rules (`NOSONAR`, `noqa`, `type: ignore`, `pylint: disable`, etc.).
+- Never modify quality configurations, exclusions, or rule severity to circumvent violations.
+- Fix the root cause instead of masking errors or weakening type safety.
 
 ## Docs
 - If there is a change on `app-config.example.yml` we should update in `docs/` the related documents to the provided change
+
+## Database SQL
+
+- Keep database bootstrap scripts organized by purpose:
+  - `database/00_init.sql` creates the application role.
+  - `database/01_schema.sql` creates core enums, tables, indexes, functions, triggers, and grants.
+  - `database/03_data.sql` inserts or updates seed data required by the application.
+  - `database/04_end2end.sql` creates benchmark tables and grants only when `DEV_MODE=True`.
+- Put core schema changes in `01_schema.sql`, required seed data in `03_data.sql`, and end-to-end-only objects in `04_end2end.sql`. Do not add separate numbered migration files.
+- Keep seed inserts out of `01_schema.sql` and create the schema before inserting seed data.
+- Treat these scripts as fresh-database bootstrap files executed in filename order by PostgreSQL Compose initialization; they do not upgrade existing databases.
 
 ## Persistence and artifacts
 

@@ -59,13 +59,6 @@ def batch_page_spans(
     context_window_tokens: int | None,
     max_output_tokens: int | None,
 ) -> list[TranslationBatch]:
-    def fits(batch: TranslationBatch) -> bool:
-        return (
-            context_window_tokens is None
-            or batch.input_tokens + (max_output_tokens or batch.output_tokens)
-            <= context_window_tokens - CONTEXT_SAFETY_TOKENS
-        ) and (max_output_tokens is None or batch.output_tokens <= max_output_tokens)
-
     entries = [(i, span.text) for i, span in enumerate(page.text) if span.text.strip()]
     if not entries:
         return []
@@ -75,27 +68,15 @@ def batch_page_spans(
     batches: list[TranslationBatch] = []
     start = 0
     while start < len(entries):
-        # Probe growing prefixes, then narrow the first over-budget interval.
-        # Each accepted batch has been measured with its exact IDs and schema.
-        remaining = len(entries) - start
-        size = 1
-        accepted: TranslationBatch | None = None
-        upper = remaining + 1
-        while True:
-            candidate = estimate_translation_batch(
-                dict(entries[start : start + size]), page.page, prompt, model
-            )
-            if fits(candidate):
-                accepted = candidate
-            else:
-                upper = size
-            lower = len(accepted.spans) if accepted else 0
-            if upper - lower <= 1:
-                break
-            if upper > remaining:
-                size = min(remaining, size * 2)
-            else:
-                size = (lower + upper) // 2
+        accepted = _largest_fitting_batch(
+            entries,
+            start,
+            page.page,
+            prompt,
+            model,
+            context_window_tokens,
+            max_output_tokens,
+        )
         if accepted is None:
             raise ValueError(
                 f"Page {page.page} span {entries[start][0]} exceeds the translation token budget; "
@@ -104,3 +85,48 @@ def batch_page_spans(
         batches.append(accepted)
         start += len(accepted.spans)
     return batches
+
+
+def _largest_fitting_batch(
+    entries: list[tuple[int, str]],
+    start: int,
+    page_number: int,
+    prompt: str,
+    model: str,
+    context_window_tokens: int | None,
+    max_output_tokens: int | None,
+) -> TranslationBatch | None:
+    """Probe growing prefixes and narrow the first over-budget interval."""
+    remaining = len(entries) - start
+    size = 1
+    accepted: TranslationBatch | None = None
+    upper = remaining + 1
+    while True:
+        candidate = estimate_translation_batch(
+            dict(entries[start : start + size]), page_number, prompt, model
+        )
+        if _fits_token_budget(candidate, context_window_tokens, max_output_tokens):
+            accepted = candidate
+        else:
+            upper = size
+        lower = len(accepted.spans) if accepted else 0
+        if upper - lower <= 1:
+            return accepted
+        size = (
+            min(remaining, size * 2)
+            if upper > remaining
+            else (lower + upper) // 2
+        )
+
+
+def _fits_token_budget(
+    batch: TranslationBatch,
+    context_window_tokens: int | None,
+    max_output_tokens: int | None,
+) -> bool:
+    context_fits = context_window_tokens is None or (
+        batch.input_tokens + (max_output_tokens or batch.output_tokens)
+        <= context_window_tokens - CONTEXT_SAFETY_TOKENS
+    )
+    output_fits = max_output_tokens is None or batch.output_tokens <= max_output_tokens
+    return context_fits and output_fits

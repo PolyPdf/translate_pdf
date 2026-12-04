@@ -102,6 +102,7 @@ def test_layout_request_payload_schema_and_success(
         Text2PdfConfig(box_padding_rem=0.2),
         DocumentType.MANGA,
         LlmConfig("layout/model"),
+        layout_cache_enabled=False,
     )
 
     assert placements[0].span_ids == (0,)
@@ -115,7 +116,7 @@ def test_layout_request_payload_schema_and_success(
     document.close()
 
 
-def test_layout_without_text_or_fonts_and_mismatched_sources() -> None:
+def test_layout_without_text_returns_no_placements() -> None:
     import pymupdf
 
     document = pymupdf.open()
@@ -124,19 +125,52 @@ def test_layout_without_text_or_fonts_and_mismatched_sources() -> None:
     assert llm_layout.evaluate_page_layout(
         page, ocr_page, translated, (), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
     ) == []
+    document.close()
 
+
+def test_layout_rejects_missing_fonts() -> None:
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page()
     ocr_page, translated = _pages()
+    config = Text2PdfConfig()
+    llm_config = LlmConfig("m")
     with pytest.raises(ValueError, match="available font"):
         llm_layout.evaluate_page_layout(
-            page, ocr_page, translated, (), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
+            page,
+            ocr_page,
+            translated,
+            (),
+            config,
+            DocumentType.MANGA,
+            llm_config,
         )
+    document.close()
+
+
+def test_layout_rejects_mismatched_source_pages() -> None:
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page()
+    ocr_page, _ = _pages()
     mismatched = TranslatedPageMetadata(
         2,
         [TranslatedTextMetadata(TextTranslationMetadata("wrong", "hola"), None, "10px", BoundingBox(0, 0, 1, 1))],
     )
+    font = _font()
+    config = Text2PdfConfig()
+    llm_config = LlmConfig("m")
     with pytest.raises(ValueError, match="do not match"):
         llm_layout.evaluate_page_layout(
-            page, ocr_page, mismatched, (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
+            page,
+            ocr_page,
+            mismatched,
+            (font,),
+            config,
+            DocumentType.MANGA,
+            llm_config,
         )
     document.close()
 
@@ -158,7 +192,13 @@ def test_layout_validation_retries_with_correction_prompt(
 
     monkeypatch.setattr(llm_layout, "complete", complete)
     result = llm_layout.evaluate_page_layout(
-        page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
+        page,
+        *_pages(),
+        (_font(),),
+        Text2PdfConfig(),
+        DocumentType.MANGA,
+        LlmConfig("m"),
+        layout_cache_enabled=False,
     )
 
     assert result[0].font_index == 0
@@ -168,29 +208,46 @@ def test_layout_validation_retries_with_correction_prompt(
     document.close()
 
 
+@pytest.mark.parametrize(
+    ("response", "error_type", "message"),
+    [
+        (_response("bad", "length"), RuntimeError, "token limit"),
+        (SimpleNamespace(choices=[]), PageLayoutValidationError, "did not return a usable"),
+        (
+            _response('{"placements":[]}'),
+            PageLayoutValidationError,
+            "must include placements",
+        ),
+        (_response("  "), PageLayoutValidationError, "returned empty text"),
+    ],
+)
 def test_layout_terminal_and_model_failures_are_reported(
     monkeypatch: pytest.MonkeyPatch,
+    response: object,
+    error_type: type[Exception],
+    message: str,
 ) -> None:
     import pymupdf
 
     document = pymupdf.open()
     page = document.new_page(width=100, height=50)
     monkeypatch.setattr(llm_layout, "render_llm_page_image", lambda *args, **kwargs: "image")
-    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: _response("bad", "length"))
-    with pytest.raises(RuntimeError, match="token limit"):
-        llm_layout.evaluate_page_layout(page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m"))
-
-    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: SimpleNamespace(choices=[]))
-    with pytest.raises(PageLayoutValidationError, match="did not return a usable"):
-        llm_layout.evaluate_page_layout(page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m"))
-
-    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: _response("{\"placements\":[]}"))
-    with pytest.raises(PageLayoutValidationError, match="must include placements"):
-        llm_layout.evaluate_page_layout(page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m"))
-
-    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: _response("  "))
-    with pytest.raises(PageLayoutValidationError, match="returned empty text"):
-        llm_layout.evaluate_page_layout(page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m"))
+    ocr_page, translated_page = _pages()
+    fonts = (_font(),)
+    config = Text2PdfConfig()
+    llm_config = LlmConfig("m")
+    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: response)
+    with pytest.raises(error_type, match=message):
+        llm_layout.evaluate_page_layout(
+            page,
+            ocr_page,
+            translated_page,
+            fonts,
+            config,
+            DocumentType.MANGA,
+            llm_config,
+            layout_cache_enabled=False,
+        )
     document.close()
 
 
@@ -203,14 +260,133 @@ def test_layout_exhaustion_guard_runs_when_attempt_limit_is_zero(
     page = document.new_page(width=100, height=50)
     monkeypatch.setattr(llm_layout, "render_llm_page_image", lambda *args, **kwargs: "image")
     monkeypatch.setattr(llm_layout, "LAYOUT_MAX_ATTEMPTS", 0)
+    ocr_page, translated_page = _pages()
+    fonts = (_font(),)
+    config = Text2PdfConfig()
+    llm_config = LlmConfig("m")
 
     with pytest.raises(RuntimeError, match="attempts exhausted"):
         llm_layout.evaluate_page_layout(
             page,
-            *_pages(),
-            (_font(),),
-            Text2PdfConfig(),
+            ocr_page,
+            translated_page,
+            fonts,
+            config,
             DocumentType.MANGA,
-            LlmConfig("m"),
+            llm_config,
+            layout_cache_enabled=False,
         )
     document.close()
+
+
+def test_layout_cache_hit_skips_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page(width=100, height=50)
+    cached = {"placements": [_placement()]}
+    monkeypatch.setattr(llm_layout, "render_llm_page_image", lambda *args, **kwargs: "image")
+    monkeypatch.setattr(llm_layout, "get_cached_text2pdf_layout", lambda key: cached)
+    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: pytest.fail("cache should hit"))
+
+    placements = llm_layout.evaluate_page_layout(
+        page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
+    )
+
+    assert placements[0].span_ids == (0,)
+    document.close()
+
+
+def test_invalid_layout_cache_falls_back_to_model_and_stores_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page(width=100, height=50)
+    response = {"placements": [_placement()]}
+    calls: list[object] = []
+    monkeypatch.setattr(llm_layout, "render_llm_page_image", lambda *args, **kwargs: "image")
+    monkeypatch.setattr(llm_layout, "get_cached_text2pdf_layout", lambda key: {"placements": []})
+    monkeypatch.setattr(
+        llm_layout,
+        "complete",
+        lambda *args, **kwargs: calls.append(args) or _response(json.dumps(response)),
+    )
+    monkeypatch.setattr(
+        llm_layout,
+        "save_cached_text2pdf_layout",
+        lambda key, value: calls.append((key, value)) or response,
+    )
+
+    result = llm_layout.evaluate_page_layout(
+        page, *_pages(), (_font(),), Text2PdfConfig(), DocumentType.MANGA, LlmConfig("m")
+    )
+
+    assert result[0].span_ids == (0,)
+    assert len(calls) == 2
+    document.close()
+
+
+def test_layout_helpers_skip_empty_spans_and_reject_filtered_responses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ocr, translated = _pages(" ", " ")
+    items, expected = llm_layout._collect_layout_items(ocr, translated)
+    assert items == []
+    assert expected == set()
+
+    import pymupdf
+
+    document = pymupdf.open()
+    page = document.new_page(width=100, height=50)
+    monkeypatch.setattr(llm_layout, "render_llm_page_image", lambda *args, **kwargs: "image")
+    monkeypatch.setattr(llm_layout, "complete", lambda *args, **kwargs: _response("filtered", "content_filter"))
+    ocr_page, translated_page = _pages()
+    fonts = (_font(),)
+    config = Text2PdfConfig()
+    document_type = DocumentType.MANGA
+    llm_config = LlmConfig("m")
+    with pytest.raises(PageLayoutValidationError, match="usable answer"):
+        llm_layout.evaluate_page_layout(
+            page,
+            ocr_page,
+            translated_page,
+            fonts,
+            config,
+            document_type,
+            llm_config,
+            layout_cache_enabled=False,
+        )
+    document.close()
+
+
+def test_layout_payload_guard_rejects_nonobject_json_after_parser_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(llm_layout, "parse_layout_placements", lambda *args: [])
+    bounds = BoundingBox(0, 0, 100, 100)
+    expected_span_ids: set[int] = set()
+    with pytest.raises(TypeError, match="must be a JSON object"):
+        llm_layout._parse_layout_content("[]", expected_span_ids, bounds, 1, {})
+
+
+def test_layout_cache_store_revalidates_the_persisted_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        llm_layout, "save_cached_text2pdf_layout", lambda key, response: {"placements": []}
+    )
+    placements = [_placement()]
+    bounds = BoundingBox(0, 0, 100, 100)
+    with pytest.raises(ValueError, match="must include placements"):
+        llm_layout._store_layout_placements(
+            b"key",
+            {"placements": placements},
+            {0},
+            bounds,
+            1,
+            {0: (0,)},
+            2,
+            "model",
+        )

@@ -10,5 +10,7 @@ class LetteringFit:
     placement: LayoutPlacement
     config: Text2PdfConfig
     minimum_scale: float
-    mode: Literal["planned", "reduced_padding_and_size", "ocr_bounds"]
+    mode: Literal[
+        "planned", "reduced_padding_and_size", "ocr_bounds", "enclosure", "compact"
+    ]
     actual_font_size: float | None = None

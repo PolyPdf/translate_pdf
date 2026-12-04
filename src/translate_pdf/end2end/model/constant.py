@@ -1,9 +1,6 @@
-from pathlib import Path
+from ...shared.config.model.constant import PROJECT_ROOT
 
-PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DEV_ENV_PATH = PROJECT_ROOT / ".env"
-DEFAULT_RESULTS_DIRECTORY = PROJECT_ROOT / "data" / "end2end"
-DEFAULT_MANIFEST = Path(__file__).resolve().parents[1] / "samples" / "suite.json"
 SCORER_VERSION = "word-error-synonyms-v1"
 COMPARISON_PAGE_WIDTH = 1190.55
 COMPARISON_PAGE_HEIGHT = 841.89

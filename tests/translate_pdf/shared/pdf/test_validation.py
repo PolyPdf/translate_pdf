@@ -99,6 +99,7 @@ def parser_document(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     document.page_count = 1
     pages = [SimpleNamespace(rect=pymupdf.Rect(0, 0, 10, 10))]
     document.__getitem__.side_effect = pages.__getitem__
+    document.load_page.side_effect = pages.__getitem__
     monkeypatch.setattr(pymupdf, "open", lambda _: document)
     return document
 
@@ -139,6 +140,7 @@ def test_rejects_invalid_page_geometry(
     source.write_bytes(pdf_content)
     pages = [SimpleNamespace(rect=rect)]
     parser_document.__getitem__.side_effect = pages.__getitem__
+    parser_document.load_page.side_effect = pages.__getitem__
 
     with pytest.raises(PdfValidationError, match="contains an invalid page"):
         validate_pdf(source)

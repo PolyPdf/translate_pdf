@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -90,7 +91,7 @@ def test_visual_page_returns_empty_layout_and_handles_layout_fallback(
     ocr_page, translated = _pages("one")
     config = Text2PdfConfig()
     fonts = (_font(),)
-    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args: [])
+    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args, **kwargs: [])
 
     empty = visual_lettering.render_visual_page(
         page, ocr_page, translated, config, fonts, DocumentType.MANGA, LlmConfig("layout")
@@ -101,7 +102,7 @@ def test_visual_page_returns_empty_layout_and_handles_layout_fallback(
     monkeypatch.setattr(
         visual_lettering,
         "evaluate_page_layout",
-        lambda *args: (_ for _ in ()).throw(PageLayoutValidationError("bad layout")),
+        lambda *args, **kwargs: (_ for _ in ()).throw(PageLayoutValidationError("bad layout")),
     )
     monkeypatch.setattr(visual_lettering, "build_ocr_layout_fallback", lambda *args: [placement])
     monkeypatch.setattr(visual_lettering, "_fit_lettering", lambda *args, **kwargs: None)
@@ -110,7 +111,12 @@ def test_visual_page_returns_empty_layout_and_handles_layout_fallback(
         page, ocr_page, translated, config, fonts, DocumentType.MANGA, LlmConfig("layout")
     )
     assert result["fallbacks"][0] == {"mode": "ocr_boxes", "reason": "bad layout"}
-    assert result["fallbacks"][1] == {"span_ids": [0], "mode": "pdf_note"}
+    assert result["fallbacks"][1] == {
+        "span_ids": [0],
+        "mode": "compact",
+        "font_size": 12.0,
+        "padding_rem": 0.0,
+    }
     assert result["fonts"][0]["family"] == "Noto Sans"
     document.close()
 
@@ -124,7 +130,7 @@ def test_visual_page_redacts_fitted_placement_and_records_nonplanned_fit(
     config = Text2PdfConfig(preserve_style=False, background_color="#eeeeee")
     placement = _placement(background="#123456")
     fit = _fit(placement, config, mode="reduced_padding_and_size")
-    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args: [placement])
+    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args, **kwargs: [placement])
     monkeypatch.setattr(visual_lettering, "_fit_lettering", lambda *args, **kwargs: fit)
     inserted: list[tuple[object, ...]] = []
     monkeypatch.setattr(
@@ -154,9 +160,10 @@ def test_visual_page_preserves_failed_and_overlapping_lettering_as_notes(
     config = Text2PdfConfig()
     first = _placement(0, box=BoundingBox(10, 10, 50, 20))
     second = _placement(1, box=BoundingBox(30, 10, 50, 20))
-    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args: [first, second])
+    monkeypatch.setattr(visual_lettering, "evaluate_page_layout", lambda *args, **kwargs: [first, second])
     fits = iter([_fit(first, config), None])
     monkeypatch.setattr(visual_lettering, "_fit_lettering", lambda *args, **kwargs: next(fits))
+    monkeypatch.setattr(visual_lettering, "_fit_compact_lettering", lambda *args, **kwargs: None)
     overlap_results = iter([True, False])
     monkeypatch.setattr(
         visual_lettering,
@@ -175,8 +182,10 @@ def test_visual_page_preserves_failed_and_overlapping_lettering_as_notes(
 
     fallbacks = result["fallbacks"]
     assert len(fallbacks) == 2
+    assert fallbacks[0]["mode"] == "source_preserved"
     assert fallbacks[1]["reason"] == "overlap_with_preserved_lettering"
-    assert page.first_annot is not None
+    assert fallbacks[1]["mode"] == "source_preserved"
+    assert page.first_annot is None
     document.close()
 
 
@@ -191,7 +200,7 @@ def test_rotation_is_removed_before_layout_and_used_for_fit_bounds(
     monkeypatch.setattr(
         visual_lettering,
         "evaluate_page_layout",
-        lambda target, *args: observed_rotation.append(target.rotation) or [placement],
+        lambda target, *args, **kwargs: observed_rotation.append(target.rotation) or [placement],
     )
     fit_kwargs: list[dict[str, object]] = []
     monkeypatch.setattr(
@@ -226,9 +235,11 @@ def test_available_font_resolution_and_placement_text(
 
     montserrat_path = Path(__file__).resolve().parents[4] / "fonts" / "Montserrat" / "Montserrat-Variable.ttf"
     resolved = visual_lettering._available_fonts((), montserrat_path.as_posix())
-    assert len(resolved) == 1 and resolved[0].family
+    assert len(resolved) == 1
+    assert resolved[0].family
     different_path = visual_lettering._available_fonts((font,), montserrat_path.as_posix())
-    assert len(different_path) == 1 and different_path[0].path == montserrat_path
+    assert len(different_path) == 1
+    assert different_path[0].path == montserrat_path
     with pytest.raises(ValueError, match="unavailable"):
         visual_lettering._available_fonts((font,), str(tmp_path / "missing.ttf"))
 
@@ -261,7 +272,8 @@ def test_fit_lettering_tries_candidates_and_can_fail_all(
     fit = visual_lettering._fit_lettering(
         page, placement, "translated", (_font(),), config, ocr_page, (), use_ocr_bounds=True
     )
-    assert fit is not None and fit.actual_font_size == 11
+    assert fit is not None
+    assert fit.actual_font_size == 11
 
     monkeypatch.setattr(visual_lettering, "_insert_lettering", lambda *args, **kwargs: (_ for _ in ()).throw(LetteringFitError("no fit")))
     assert visual_lettering._fit_lettering(
@@ -368,9 +380,11 @@ def test_insert_lettering_applies_styles_and_rejects_overflow(
     size = visual_lettering._insert_lettering(page, placement, "<tag>\nline", (font,), config)
 
     assert size == pytest.approx(9.6)
-    assert emphasis[0]["bold"] is True and emphasis[0]["italic"] is True
+    assert emphasis[0]["bold"] is True
+    assert emphasis[0]["italic"] is True
     css = inserted[0][1]["css"]
-    assert "font-weight: bold" in css and "font-style: italic" in css
+    assert "font-weight: bold" in css
+    assert "font-style: italic" in css
     assert inserted[0][0][1] == "<div>&lt;tag&gt;<br>line</div>"
     assert inserted[0][1]["rotate"] == 0
 
@@ -384,3 +398,264 @@ def test_insert_lettering_applies_styles_and_rejects_overflow(
 
 def test_rgb_conversion() -> None:
     assert visual_lettering._rgb("#804020") == pytest.approx((128 / 255, 64 / 255, 32 / 255))
+
+
+def test_layout_refinement_routes_all_supported_modes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    ocr, translated = _pages("one")
+    placement = _placement()
+    config = Text2PdfConfig()
+    fonts = (_font(),)
+
+    unchanged, source, enclosures = visual_lettering._refine_page_layout(
+        page, ocr, translated, [placement], config, fonts, "text", original_rotation=0
+    )
+    assert unchanged == [placement]
+    assert source == "text"
+    assert enclosures == {}
+    assert visual_lettering._align_page_erasure(page, [placement], ocr, "other", 0) == [placement]
+    assert visual_lettering._page_enclosures(page, [placement], "other") == {}
+
+    monkeypatch.setattr(visual_lettering, "measured_scan_layout", lambda *args: [placement])
+    monkeypatch.setattr(visual_lettering, "_all_placements_fit", lambda *args: True)
+    assert visual_lettering._refine_scan_layout(
+        page, ocr, translated, [placement], config, fonts, "visual", 0
+    ) == ([placement], "measured_scan_rows")
+    assert visual_lettering._refine_scan_layout(
+        page, ocr, translated, [placement], config, fonts, "visual", 90
+    ) == ([placement], "visual")
+
+    monkeypatch.setattr(visual_lettering, "native_vertical_columns", lambda *args: [placement])
+    assert visual_lettering._apply_vertical_layout(
+        page, ocr, translated, [placement], config, fonts, "visual"
+    ) == ([placement], "native_vertical_columns")
+    monkeypatch.setattr(visual_lettering, "native_vertical_columns", lambda *args: None)
+    sizes: list[object] = []
+    monkeypatch.setattr(
+        visual_lettering,
+        "size_visual_placements",
+        lambda *args: sizes.append(args) or [placement],
+    )
+    assert visual_lettering._apply_vertical_layout(
+        page, ocr, translated, [placement], config, fonts, "visual"
+    ) == ([placement], "visual")
+    assert sizes
+    assert visual_lettering._apply_vertical_layout(
+        page, ocr, translated, [placement], Text2PdfConfig(font_size=20), fonts, "visual"
+    ) == ([placement], "visual")
+    document.close()
+
+
+def test_layout_selection_fit_checks_and_response_limit_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    ocr, translated = _pages("one")
+    placement = _placement()
+    config = Text2PdfConfig()
+    fonts = (_font(),)
+    monkeypatch.setattr(visual_lettering, "build_native_text_layout", lambda *args: [placement])
+    assert visual_lettering._select_page_layout(
+        page, ocr, translated, config, fonts, DocumentType.MANGA, LlmConfig("m"),
+        original_rotation=0, layout_cache_enabled=True,
+    ) == ([placement], "native_text", None)
+
+    monkeypatch.setattr(visual_lettering, "build_native_text_layout", lambda *args: None)
+    monkeypatch.setattr(
+        visual_lettering,
+        "evaluate_page_layout",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            visual_lettering.PageLayoutResponseLimitError("too many tokens")
+        ),
+    )
+    monkeypatch.setattr(visual_lettering, "build_ocr_layout_fallback", lambda *args: [placement])
+    assert visual_lettering._select_page_layout(
+        page, ocr, translated, config, fonts, DocumentType.MANGA, LlmConfig("m"),
+        original_rotation=90, layout_cache_enabled=False,
+    ) == ([placement], "ocr_boxes", "too many tokens")
+
+    monkeypatch.setattr(visual_lettering, "_insert_lettering", lambda *args, **kwargs: 12)
+    assert visual_lettering._all_placements_fit(page, [placement], translated, fonts, config)
+    monkeypatch.setattr(
+        visual_lettering,
+        "_insert_lettering",
+        lambda *args, **kwargs: (_ for _ in ()).throw(LetteringFitError("no room")),
+    )
+    assert not visual_lettering._all_placements_fit(page, [placement], translated, fonts, config)
+    document.close()
+
+
+def test_fit_helpers_record_placements_and_preserve_overlaps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    ocr, translated = _pages("one", "two")
+    config = Text2PdfConfig()
+    first, second = _placement(0), _placement(1)
+    first_fit = _fit(first, config)
+    enclosure_fit = _fit(second, config, mode="enclosure")
+    monkeypatch.setattr(visual_lettering, "_fit_lettering", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        visual_lettering, "_fit_enclosure", lambda *args: enclosure_fit
+    )
+    assert visual_lettering._fit_page_placement(
+        page, second, 1, [first, second], (_font(),), config, ocr, translated, "\n",
+        [BoundingBox(5, 5, 50, 20)], use_ocr_bounds=True,
+    ) is enclosure_fit
+
+    fitted: list[LetteringFit] = []
+    preserved: list[LayoutPlacement] = []
+    fallbacks: list[dict[str, object]] = []
+    visual_lettering._record_placement_fit(
+        None, first, 1, fitted, preserved, fallbacks
+    )
+    visual_lettering._record_placement_fit(
+        first_fit, first, 1, fitted, preserved, fallbacks
+    )
+    visual_lettering._record_placement_fit(
+        _fit(second, config, mode="reduced_padding_and_size"),
+        second,
+        1,
+        fitted,
+        preserved,
+        fallbacks,
+    )
+    assert preserved == [first]
+    assert fallbacks[-1]["mode"] == "reduced_padding_and_size"
+
+    conflicts = iter([True, True, False])
+    monkeypatch.setattr(
+        visual_lettering,
+        "overlaps_preserved_lettering",
+        lambda *args: next(conflicts),
+    )
+    kept, overlap_fallbacks = visual_lettering._preserve_overlapping_placements(
+        [first_fit, enclosure_fit], [first], [], 1
+    )
+    assert kept == []
+    assert len(overlap_fallbacks) == 2
+    document.close()
+
+
+def test_enclosure_fitting_and_compact_fallback_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    placement = _placement()
+    config = Text2PdfConfig(box_padding_rem=0.2)
+    fitting_calls: list[Text2PdfConfig] = []
+    original_fit_enclosure_padding = visual_lettering._fit_enclosure_padding
+
+    def full_fit(*args):
+        fitting_calls.append(args[5])
+        return _fit(args[1], args[5], mode="enclosure"), 12
+
+    monkeypatch.setattr(visual_lettering, "_fit_enclosure_padding", full_fit)
+    assert visual_lettering._fit_enclosure(
+        page, placement, [BoundingBox(10, 10, 70, 30)], "hello", (_font(),), config, None
+    ) is not None
+    assert len(fitting_calls) == 1
+
+    monkeypatch.setattr(visual_lettering, "_fit_enclosure_padding", lambda *args: (None, 0))
+    assert visual_lettering._fit_enclosure(
+        page, placement, [BoundingBox(10, 10, 70, 30)], "hello", (_font(),), config, None
+    ) is None
+    monkeypatch.setattr(
+        visual_lettering,
+        "_fit_enclosure_padding",
+        original_fit_enclosure_padding,
+    )
+    assert visual_lettering._fit_enclosure_padding(
+        page, placement, [], "hello", (_font(),), config, 0.5, 12, None, 0
+    ) == (None, 0)
+
+    original_fit_enclosure_box = visual_lettering._fit_enclosure_box
+    values = iter([None, 9, 7, 12])
+    monkeypatch.setattr(visual_lettering, "_fit_enclosure_box", lambda *args: next(values))
+    result, size = visual_lettering._fit_enclosure_padding(
+        page,
+        placement,
+            [
+                BoundingBox(10, 10, 20, 10),
+                BoundingBox(10, 10, 30, 15),
+                BoundingBox(10, 10, 35, 18),
+                BoundingBox(10, 10, 40, 20),
+            ],
+        "hello",
+        (_font(),),
+        config,
+        0.5,
+        12,
+        None,
+        0,
+    )
+    assert result is not None
+    assert size == 12
+
+    monkeypatch.setattr(
+        visual_lettering,
+        "_fit_enclosure_box",
+        original_fit_enclosure_box,
+    )
+    monkeypatch.setattr(visual_lettering, "_insert_lettering", lambda *args, **kwargs: 10)
+    assert visual_lettering._fit_enclosure_box(
+        page, placement, "hello", (_font(),), config, 0.5
+    ) == 10
+    compact = visual_lettering._fit_compact_lettering(
+        page, placement, "hello", (_font(),), config
+    )
+    assert compact is not None
+    assert compact.mode == "compact"
+    monkeypatch.setattr(
+        visual_lettering,
+        "_insert_lettering",
+        lambda *args, **kwargs: (_ for _ in ()).throw(LetteringFitError("no fit")),
+    )
+    assert visual_lettering._fit_enclosure_box(
+        page, placement, "hello", (_font(),), config, 0.5
+    ) is None
+    assert visual_lettering._fit_compact_lettering(
+        page, placement, "hello", (_font(),), config
+    ) is None
+    document.close()
+
+
+def test_lettering_anchors_redaction_and_insertion_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    placement = _placement(box=BoundingBox(10, 10, 80, 30))
+    config = Text2PdfConfig(preserve_style=False)
+    fit = _fit(placement, config)
+    assert visual_lettering._placement_anchor(
+        _fit(placement, config, mode="enclosure"), "text"
+    ) == pymupdf.Point(50, 25)
+    assert visual_lettering._placement_anchor(fit, "native_vertical_columns") == pymupdf.Point(50, 25)
+    assert visual_lettering._placement_anchor(fit, "other") is None
+    assert visual_lettering._placement_anchor(fit, "visual") == pymupdf.Point(50, 25)
+    assert visual_lettering._placement_anchor(
+        _fit(replace(_placement(), alignment="left"), config), "visual"
+    ) is None
+
+    visual_lettering._erase_source_lettering(page, [], config)
+    visual_lettering._erase_source_lettering(page, [fit], config)
+    inserted: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        visual_lettering,
+        "_insert_lettering",
+        lambda *args, **kwargs: inserted.append((args, kwargs)),
+    )
+    visual_lettering._insert_fitted_lettering(
+        page, [_fit(placement, config, mode="compact")], *_pages("one")[1:], (_font(),),
+        "native_vertical_columns",
+    )
+    assert inserted[0][1]["compact"] is True
+    assert inserted[0][1]["block_anchor"] == pymupdf.Point(50, 25)
+    document.close()

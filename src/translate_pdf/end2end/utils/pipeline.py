@@ -93,14 +93,15 @@ def run_pipeline(
             config.text2pdf,
             config.translation,
             layout_config=config.ocr.llm_ocr,
+            layout_cache_enabled=False,
             on_rendered_pdf=persist,
             write_artifacts=False,
         )
         success = pdf is not None
-    except Exception as error:  # noqa: BLE001 - preserve failed attempts and continue the suite
+    except Exception as error:
         # Provider exceptions can include document contents; persist only the type.
         errors.append(f"Pipeline failed: {type(error).__name__}")
-        logger.error(
+        logger.exception(
             "End-to-end pipeline failed case: %s error_type: %s",
             case.name,
             type(error).__name__,

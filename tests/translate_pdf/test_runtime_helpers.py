@@ -1,4 +1,5 @@
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,25 +29,27 @@ def test_file_context_and_document_type_paths(tmp_path: Path) -> None:
 
 
 def test_logging_configuration_reuses_and_replaces_file_handlers(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     logger = logging.getLogger(APPLICATION_LOGGER_NAME)
-    original_handlers = list(logger.handlers)
-    original_state = logging_config._logging_configured
-    original_files = dict(logging_config._file_handlers)
+    monkeypatch.setattr(logger, "handlers", [])
+    monkeypatch.setattr(logging_config, "_logging_configured", False)
+    monkeypatch.setattr(logging_config, "_file_handlers", {})
     try:
-        for handler in list(logger.handlers):
-            logger.removeHandler(handler)
-            if handler not in original_handlers:
-                handler.close()
-        logging_config._file_handlers.clear()
-        logging_config._logging_configured = False
         logging_config.configure_logging()
         assert logging_config._logging_configured
         assert len(logger.handlers) == 1
+        assert isinstance(
+            logger.handlers[0].formatter,
+            logging_config._RedactingExceptionFormatter,
+        )
         first = tmp_path / "logs" / "one.log"
         logging_config.configure_logging(first)
         configured_handler = logging_config._file_handlers[first.resolve()]
+        assert isinstance(
+            configured_handler.formatter,
+            logging_config._RedactingExceptionFormatter,
+        )
         logging_config.configure_logging(first)
         assert logging_config._file_handlers[first.resolve()] is configured_handler
         second = tmp_path / "other" / "two.log"
@@ -57,10 +60,38 @@ def test_logging_configuration_reuses_and_replaces_file_handlers(
         for handler in list(logger.handlers):
             logger.removeHandler(handler)
             handler.close()
-        logger.handlers.extend(original_handlers)
-        logging_config._file_handlers.clear()
-        logging_config._file_handlers.update(original_files)
-        logging_config._logging_configured = original_state
+
+
+def test_exception_logging_redacts_messages_and_keeps_traceback() -> None:
+    message = "private document text"
+    try:
+        raise ValueError(message)
+    except ValueError:
+        record = logging.LogRecord(
+            "translate_pdf.test",
+            logging.ERROR,
+            __file__,
+            1,
+            "Processing failed",
+            (),
+            sys.exc_info(),
+        )
+
+    formatter = logging_config._RedactingExceptionFormatter("%(message)s")
+    assert formatter.formatException((None, None, None)) == "Exception: (message redacted)"
+    assert (
+        formatter.formatException((ValueError, ValueError(message), None))
+        == "ValueError: (message redacted)"
+    )
+    rendered = formatter.format(record)
+    assert "private document text" not in rendered
+    assert "Traceback (most recent call last)" in rendered
+    assert "ValueError: (message redacted)" in rendered
+
+    plain_record = logging.LogRecord(
+        "translate_pdf.test", logging.INFO, __file__, 1, "No failure", (), None
+    )
+    assert formatter.format(plain_record) == "No failure"
 
 
 def test_run_metadata_variants_merge_steps_and_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

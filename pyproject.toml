@@ -1,6 +1,6 @@
 [project]
 name = "translate-pdf"
-version = "0.1.2"
+version = "0.2.0"
 description = "Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM, and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work."
 readme = "README.md"
 authors = [
@@ -15,6 +15,8 @@ dependencies = [
     "pyyaml>=6.0.2",
     "python-dotenv>=1.2.4",
     "rapidocr>=3.9.1",
+    "numpy>=1.19.5,<3",
+    "opencv-python-headless>=4.5.1.48",
     "pillow>=13.0.0",
 ]
 
@@ -29,6 +31,12 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend.data]
 purelib = "fonts"
+
+[tool.uv.build-backend]
+source-exclude = [
+    "/tests",
+    "/src/translate_pdf/end2end",
+]
 
 [dependency-groups]
 dev = [

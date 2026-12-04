@@ -8,6 +8,7 @@ from translate_pdf.ocr2pdf.model.metadata import BoundingBox, PageMetadata, Text
 from translate_pdf.text2pdf.model.font_asset import FontAsset
 from translate_pdf.text2pdf.model.text2pdf_config import Text2PdfConfig
 from translate_pdf.text2pdf.utils import ocr_layout_fallback as fallback
+from translate_pdf.text2pdf.utils.background_color import sample_background_color
 from translate_pdf.translate.model.metadata import (
     TextTranslationMetadata,
     TranslatedPageMetadata,
@@ -19,6 +20,7 @@ class FakePixmap:
     def __init__(self, width: int, height: int, color: tuple[int, int, int]) -> None:
         self.width = width
         self.height = height
+        self.stride = width * 3
         self.samples = bytes(color * (width * height))
 
 
@@ -29,7 +31,13 @@ class FakePage:
         self.clips: list[pymupdf.Rect] = []
 
     def get_pixmap(
-        self, *, clip: pymupdf.Rect, dpi: int, alpha: bool
+        self,
+        *,
+        clip: pymupdf.Rect,
+        dpi: int,
+        colorspace: object,
+        alpha: bool,
+        annots: bool,
     ) -> FakePixmap:
         self.clips.append(clip)
         return self.pixmap
@@ -107,16 +115,19 @@ def test_fallback_skips_empty_text_and_rejects_outside_or_mismatched_spans() -> 
     ) == []
 
     outside, translated = _pages(box=BoundingBox(200, 200, 10, 10))
+    fonts = (_font(),)
+    config = Text2PdfConfig()
     with pytest.raises(ValueError, match="out-of-page"):
-        fallback.build_ocr_layout_fallback(page, outside, translated, (_font(),), Text2PdfConfig())
+        fallback.build_ocr_layout_fallback(page, outside, translated, fonts, config)
 
+    mismatched_page = PageMetadata(1, [])
     with pytest.raises(ValueError):
         fallback.build_ocr_layout_fallback(
             page,
-            PageMetadata(1, []),
+            mismatched_page,
             translated_page,
-            (_font(),),
-            Text2PdfConfig(),
+            fonts,
+            config,
         )
 
 
@@ -125,9 +136,13 @@ def test_font_size_and_background_color_helpers() -> None:
     assert fallback._read_font_size("12 pt") == 12
     assert fallback._read_font_size("0px") == 12
     assert fallback._read_font_size("invalid") == 12
-    assert fallback._background_color(
+    assert sample_background_color(
         FakePage(pymupdf.Rect(0, 0, 1, 1), FakePixmap(0, 2, (0, 0, 0))),
         pymupdf.Rect(0, 0, 1, 1),
     ) == "#ffffff"
     assert fallback._luminance("#ffffff") > 0.5
     assert fallback._luminance("#000000") == 0
+    assert sample_background_color(
+        FakePage(pymupdf.Rect(0, 0, 1, 1), FakePixmap(1, 1, (0, 0, 0))),
+        pymupdf.Rect(2, 2, 3, 3),
+    ) == "#ffffff"
