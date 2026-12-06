@@ -1,4 +1,4 @@
--- Apply after database/00_init.sql through database/07_run_metadata_token_usage.sql.
+-- Create benchmark-only tables and privileges when developer mode is enabled.
 \getenv end2end_enabled DEV_MODE
 \if :end2end_enabled
 \getenv app_user APP_USER
@@ -23,8 +23,15 @@ CREATE TABLE IF NOT EXISTS end2end_suites (
     status TEXT NOT NULL DEFAULT 'RUNNING'
         CHECK (status IN ('RUNNING', 'PASSED', 'FAILED', 'ERROR')),
     report JSONB,
+    comparison_pdf BYTEA,
+    comparison_page_count INTEGER,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    completed_at TIMESTAMPTZ
+    completed_at TIMESTAMPTZ,
+    CONSTRAINT chk_end2end_suite_comparison_pdf CHECK (
+        (comparison_pdf IS NULL AND comparison_page_count IS NULL)
+        OR (comparison_pdf IS NOT NULL AND octet_length(comparison_pdf) > 0
+            AND comparison_page_count IS NOT NULL AND comparison_page_count > 0)
+    )
 );
 
 CREATE TABLE IF NOT EXISTS end2end_attempts (
@@ -40,14 +47,22 @@ CREATE TABLE IF NOT EXISTS end2end_attempts (
     UNIQUE (suite_id, case_id, iteration)
 );
 
-CREATE INDEX IF NOT EXISTS idx_end2end_attempts_case ON end2end_attempts(case_id, suite_id);
+CREATE INDEX IF NOT EXISTS idx_end2end_attempts_case
+    ON end2end_attempts(case_id, suite_id);
 
-GRANT SELECT, INSERT ON end2end_cases TO :"app_user";
+CREATE TABLE IF NOT EXISTS end2end_sample_artwork (
+    sha256 BYTEA PRIMARY KEY CHECK (octet_length(sha256) = 32),
+    name TEXT NOT NULL,
+    content BYTEA NOT NULL CHECK (octet_length(content) > 0),
+    prompt TEXT NOT NULL,
+    generator TEXT NOT NULL DEFAULT 'image_gen',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+GRANT SELECT, INSERT ON end2end_cases, end2end_sample_artwork TO :"app_user";
 GRANT SELECT, INSERT, UPDATE ON end2end_suites, end2end_attempts TO :"app_user";
 GRANT USAGE, SELECT ON SEQUENCE end2end_cases_id_seq, end2end_suites_id_seq,
     end2end_attempts_id_seq TO :"app_user";
 
 COMMIT;
-\else
-\echo Skipping benchmark tables because DEV_MODE is disabled.
 \endif

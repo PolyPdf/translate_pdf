@@ -19,6 +19,6 @@ def run_tests_with_coverage() -> int:
 
 
 def _run_pytest(arguments: Sequence[str]) -> int:
-    from pytest import main
+    import pytest
 
-    return main(list(arguments))
+    return pytest.main(list(arguments))

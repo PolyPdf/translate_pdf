@@ -92,8 +92,10 @@ def _patch_common(
 
 def test_missing_input_is_rejected(tmp_path: Path) -> None:
     context = FileContext.from_name("missing", tmp_path / "missing.pdf", tmp_path)
+    config = OCRConfig()
+    provider = FakeProvider(2)
     with pytest.raises(FileNotFoundError):
-        ocr2pdf.run_ocr2pdf_step(context, OCRConfig(), FakeProvider(2))
+        ocr2pdf.run_ocr2pdf_step(context, config, provider)
 
 
 def test_new_document_uses_provider_page_count_and_creates_run(
@@ -194,12 +196,15 @@ def test_invalid_cached_document_is_replaced_and_missing_registration_fails(
     calls = _patch_common(monkeypatch, existing=_document(cached_file), registered=None)
     digests = iter([b"digest", b"stale-digest"])
     monkeypatch.setattr(ocr2pdf, "sha256_file", lambda _: next(digests))
+    context = FileContext.from_name("source", input_file, tmp_path / "out")
+    config = OCRConfig()
+    provider = FakeProvider(2)
 
     with pytest.raises(RuntimeError, match="registration failed"):
         ocr2pdf.run_ocr2pdf_step(
-            FileContext.from_name("source", input_file, tmp_path / "out"),
-            OCRConfig(),
-            FakeProvider(2),
+            context,
+            config,
+            provider,
             run_path=tmp_path / "run",
         )
 

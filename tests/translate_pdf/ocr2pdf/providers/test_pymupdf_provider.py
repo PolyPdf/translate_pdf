@@ -113,21 +113,26 @@ def test_native_text_path_and_ocr_selection_outcomes(
     page = FakePage(number=4)
 
     native = provider.extract_page(page, OCRConfig())
-    assert native.page_number == 5 and native.text == "native"
-    assert not native.ocr_attempted and not native.native_fallback
+    assert native.page_number == 5
+    assert native.text == "native"
+    assert not native.ocr_attempted
+    assert not native.native_fallback
 
     monkeypatch.setattr(provider, "_get_ocr_reason", lambda *args: "needs OCR")
     better = provider.extract_page(page, OCRConfig())
-    assert better.text == page.ocr_text and better.ocr_attempted
+    assert better.text == page.ocr_text
+    assert better.ocr_attempted
 
     page.ocr_text = "x"
     rejected = provider.extract_page(page, OCRConfig())
-    assert rejected.text == "native" and rejected.ocr_attempted
+    assert rejected.text == "native"
+    assert rejected.ocr_attempted
     assert rejected.native_fallback
 
     page.ocr_error = RuntimeError("OCR unavailable")
     failed = provider.extract_page(page, OCRConfig())
-    assert failed.text == "native" and failed.ocr_attempted
+    assert failed.text == "native"
+    assert failed.ocr_attempted
     assert failed.native_fallback
 
     assert provider._is_ocr_text_improvement(" native ", "better OCR")
@@ -149,14 +154,16 @@ def test_page_provider_page_count_iteration_and_selected_pages(
     assert provider.parallel_worker_factory() is PyMuPDFProvider
     assert [result.page_number for result in provider.extract_pages(Path("input.pdf"), OCRConfig())] == [1, 2, 3]
     assert [result.page_number for result in provider.extract_pages_for_numbers(Path("input.pdf"), OCRConfig(), [3, 1])] == [3, 1]
+    invalid_pages = provider.extract_pages(Path("input.pdf"), OCRConfig(), [0])
     with pytest.raises(ValueError, match="outside the PDF"):
-        list(provider.extract_pages(Path("input.pdf"), OCRConfig(), [0]))
+        list(invalid_pages)
     provider.open_page_source(Path("input.pdf"), OCRConfig())
     assert provider.extract_page_index(1).page_number == 2
 
 
 def test_page_source_must_be_initialized_and_span_extraction_flattens_blocks() -> None:
     provider = PyMuPDFProvider()
+    page_config = OCRConfig()
     with pytest.raises(RuntimeError, match="not initialized"):
         provider.extract_page_index(0)
 
@@ -168,5 +175,5 @@ def test_page_source_must_be_initialized_and_span_extraction_flattens_blocks() -
     ]
     with pytest.raises(NotImplementedError, match="must implement extract_page"):
         py_mu_pdf_page_provider.PyMuPDFPageProvider.extract_page(
-            provider, page, OCRConfig()
+            provider, page, page_config
         )

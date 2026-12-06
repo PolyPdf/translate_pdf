@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from math import ceil
 from statistics import fmean, pstdev
 
+from translate_pdf.shared.litellm.model.token_usage import TokenUsage
 from translate_pdf.shared.litellm.utils.token_usage import (
     empty_token_usage,
     merge_token_usage,
@@ -16,55 +17,8 @@ def build_report(
     baseline: dict[str, object] | None,
     maximum_drop: float,
 ) -> dict[str, object]:
-    cases: dict[str, object] = {}
-    baseline_cases = mapping(baseline["cases"]) if baseline is not None else {}
-    regressions: list[str] = []
-    for name in sorted({result.case_name for result in results}):
-        attempts = [result for result in results if result.case_name == name]
-        scores = [result.quality_score for result in attempts]
-        mean = fmean(scores)
-        pdf_mean = fmean(result.pdf_score or 0 for result in attempts)
-        previous = mapping(baseline_cases[name]) if baseline is not None else None
-        delta = (
-            mean - _number(previous["mean_quality"]) if previous is not None else None
-        )
-        pdf_delta = (
-            pdf_mean - _number(previous["mean_pdf_score"])
-            if previous is not None
-            else None
-        )
-        ocr_mean = fmean(result.ocr_score for result in attempts)
-        ocr_delta = (
-            ocr_mean - _number(previous["mean_ocr_score"])
-            if previous is not None
-            else None
-        )
-        if any(
-            value is not None and value < -maximum_drop
-            for value in (delta, pdf_delta, ocr_delta)
-        ):
-            regressions.append(name)
-        cases[name] = {
-            "attempts": len(attempts),
-            "mean_quality": round(mean, 3),
-            "minimum_quality": min(scores),
-            "quality_stddev": round(pstdev(scores), 3),
-            "mean_ocr_score": round(ocr_mean, 3),
-            "mean_pdf_score": round(pdf_mean, 3),
-            "baseline_quality_delta": round(delta, 3) if delta is not None else None,
-            "baseline_pdf_delta": round(pdf_delta, 3)
-            if pdf_delta is not None
-            else None,
-            "baseline_ocr_delta": round(ocr_delta, 3)
-            if ocr_delta is not None
-            else None,
-            "passed": all(result.passed for result in attempts)
-            and name not in regressions,
-        }
-    pipeline_tokens, judge_tokens = empty_token_usage(), empty_token_usage()
-    for result in results:
-        pipeline_tokens = merge_token_usage(pipeline_tokens, result.pipeline_tokens)
-        judge_tokens = merge_token_usage(judge_tokens, result.judge_tokens)
+    cases, regressions = _summarize_cases(results, baseline, maximum_drop)
+    pipeline_tokens, judge_tokens = _combined_token_usage(results)
     durations = sorted(result.pipeline_seconds for result in results)
     return {
         "passed": all(result.passed for result in results) and not regressions,
@@ -97,6 +51,88 @@ def build_report(
         "regressions": regressions,
         "cases": cases,
     }
+
+
+def _summarize_cases(
+    results: Sequence[AttemptResult],
+    baseline: dict[str, object] | None,
+    maximum_drop: float,
+) -> tuple[dict[str, object], list[str]]:
+    baseline_cases = mapping(baseline["cases"]) if baseline is not None else {}
+    cases: dict[str, object] = {}
+    regressions: list[str] = []
+    for name in sorted({result.case_name for result in results}):
+        attempts = [result for result in results if result.case_name == name]
+        previous = mapping(baseline_cases[name]) if baseline is not None else None
+        case_summary, regressed = _build_case_summary(
+            attempts, previous, maximum_drop
+        )
+        cases[name] = case_summary
+        if regressed:
+            regressions.append(name)
+    return cases, regressions
+
+
+def _build_case_summary(
+    attempts: Sequence[AttemptResult],
+    previous: dict[str, object] | None,
+    maximum_drop: float,
+) -> tuple[dict[str, object], bool]:
+    scores = [result.quality_score for result in attempts]
+    mean_quality = fmean(scores)
+    mean_pdf = fmean(result.pdf_score or 0 for result in attempts)
+    mean_ocr = fmean(result.ocr_score for result in attempts)
+    quality_delta = _baseline_delta(mean_quality, previous, "mean_quality")
+    pdf_delta = _baseline_delta(mean_pdf, previous, "mean_pdf_score")
+    ocr_delta = _baseline_delta(mean_ocr, previous, "mean_ocr_score")
+    regressed = _exceeds_maximum_drop(
+        (quality_delta, pdf_delta, ocr_delta), maximum_drop
+    )
+    return (
+        {
+            "attempts": len(attempts),
+            "mean_quality": round(mean_quality, 3),
+            "minimum_quality": min(scores),
+            "quality_stddev": round(pstdev(scores), 3),
+            "mean_ocr_score": round(mean_ocr, 3),
+            "mean_pdf_score": round(mean_pdf, 3),
+            "baseline_quality_delta": _rounded_delta(quality_delta),
+            "baseline_pdf_delta": _rounded_delta(pdf_delta),
+            "baseline_ocr_delta": _rounded_delta(ocr_delta),
+            "passed": all(result.passed for result in attempts) and not regressed,
+        },
+        regressed,
+    )
+
+
+def _baseline_delta(
+    score: float,
+    previous: dict[str, object] | None,
+    setting_name: str,
+) -> float | None:
+    if previous is None:
+        return None
+    return score - _number(previous[setting_name])
+
+
+def _exceeds_maximum_drop(
+    deltas: tuple[float | None, ...], maximum_drop: float
+) -> bool:
+    return any(delta is not None and delta < -maximum_drop for delta in deltas)
+
+
+def _rounded_delta(value: float | None) -> float | None:
+    return round(value, 3) if value is not None else None
+
+
+def _combined_token_usage(
+    results: Sequence[AttemptResult],
+) -> tuple[TokenUsage, TokenUsage]:
+    pipeline_tokens, judge_tokens = empty_token_usage(), empty_token_usage()
+    for result in results:
+        pipeline_tokens = merge_token_usage(pipeline_tokens, result.pipeline_tokens)
+        judge_tokens = merge_token_usage(judge_tokens, result.judge_tokens)
+    return pipeline_tokens, judge_tokens
 
 
 def _number(value: object) -> float:

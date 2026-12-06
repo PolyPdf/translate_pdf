@@ -28,7 +28,7 @@ def verify_benchmark_schema() -> None:
             )
     except (UndefinedTable, UndefinedColumn) as error:
         raise End2EndSetupError(
-            "Benchmark schema is missing or incomplete. Apply database migrations 08 through 10 with DEV_MODE=True."
+            "Benchmark schema is missing or incomplete. Run database/04_end2end.sql with DEV_MODE=True."
         ) from error
 
 

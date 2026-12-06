@@ -193,7 +193,7 @@ def test_evaluate_handles_translation_judge_error_and_extra_pages(
     case = make_case(tmp_path)
 
     def fail_judge(config: LlmConfig, reference, candidate: str) -> Judgment:
-        raise LookupError("private content")
+        raise RuntimeError("private content")
 
     monkeypatch.setattr(evaluation, "judge_translation", fail_judge)
     result = evaluate(
@@ -211,8 +211,8 @@ def test_evaluate_handles_translation_judge_error_and_extra_pages(
     assert result.passed is False
     assert result.judge_confidence is None
     assert result.errors == [
-        "Judge failed on page 1: LookupError",
-        "PDF judge failed on page 1: LookupError",
+        "Judge failed on page 1: RuntimeError",
+        "PDF judge failed on page 1: RuntimeError",
     ]
     assert len(result.pages) == 2
 

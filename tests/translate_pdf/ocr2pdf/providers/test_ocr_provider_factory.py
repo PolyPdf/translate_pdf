@@ -1,6 +1,5 @@
 from collections.abc import Generator, Sequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -72,4 +71,4 @@ def test_ocr_provider_contract_filters_requested_pages() -> None:
 
 def test_factory_rejects_unknown_provider_type() -> None:
     with pytest.raises(ValueError, match="Unsupported OCR provider"):
-        OcrProviderFactory.create(cast(OcrProviderType, "unknown"))
+        OcrProviderFactory.create("unknown")

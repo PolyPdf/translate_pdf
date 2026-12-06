@@ -70,7 +70,7 @@ def _valid_box(box: BoundingBox) -> bool:
 
 
 def overlaps_preserved_lettering(
-    placement: LayoutPlacement, notes: list[LayoutPlacement]
+    placement: LayoutPlacement, preserved_placements: list[LayoutPlacement]
 ) -> bool:
     return any(
         pymupdf.Rect(box.x, box.y, box.x + box.width, box.y + box.height).intersects(
@@ -79,6 +79,6 @@ def overlaps_preserved_lettering(
             )
         )
         for box in (placement.bounding_box, *placement.erase_regions)
-        for note in notes
-        for region in note.erase_regions
+        for preserved in preserved_placements
+        for region in preserved.erase_regions
     )

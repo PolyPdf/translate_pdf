@@ -37,10 +37,11 @@ def test_font_coverage_and_layout_validation(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(FontAsset, "pdf_font", property(lambda self: FakePdfFont()))
     coverage = font_coverage.build_font_coverage((font,), {1: "abc", 2: "   "})
     assert coverage == {1: (0,), 2: (0,)}
+    placements = [_placement(ids=(1, 2))]
     with pytest.raises(ValueError, match="span IDs: 3"):
         font_coverage.build_font_coverage((font,), {3: "z"})
     with pytest.raises(ValueError, match="fontIndex"):
-        font_coverage.validate_layout_font_coverage([_placement(ids=(1, 2))], {1: (0,), 2: ()})
+        font_coverage.validate_layout_font_coverage(placements, {1: (0,), 2: ()})
     font_coverage.validate_layout_font_coverage([_placement()], {0: (0,)})
 
 

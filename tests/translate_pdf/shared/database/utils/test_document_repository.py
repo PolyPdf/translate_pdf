@@ -100,7 +100,8 @@ def test_document_repository_create_and_lookup(monkeypatch: pytest.MonkeyPatch, 
     cursor = Cursor(one=(1, "doc.pdf", str(tmp_path / "doc.pdf"), memoryview(b"hash"), "2", datetime.now(), datetime.now()))
     _patch_connection(monkeypatch, cursor)
     document = repository.get_or_create_document(tmp_path / "doc.pdf", "doc.pdf", b"hash", 2)
-    assert document.id == 1 and document.file_sha256 == b"hash"
+    assert document.id == 1
+    assert document.file_sha256 == b"hash"
     assert repository.get_document_by_sha256(b"hash") == document
     cursor.one = None
     assert repository.get_document_by_sha256(b"missing") is None

@@ -1,5 +1,8 @@
 import hashlib
 import json
+from typing import cast
+
+from psycopg2.errors import UndefinedTable
 
 from ...config.database import open_connection
 from ..model.cached_pdf import CachedPdf
@@ -52,6 +55,60 @@ def save_cached_pdf(
                 page_count,
             ),
         )
+
+
+def get_cached_text2pdf_layout(cache_key: bytes) -> dict[str, object] | None:
+    try:
+        with open_connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT response FROM text2pdf_layout_cache WHERE cache_key = %s",
+                (cache_key,),
+            )
+            row = cursor.fetchone()
+    except UndefinedTable as error:
+        raise RuntimeError(
+            "Text-to-PDF layout cache schema is missing; run database/01_schema.sql."
+        ) from error
+    if row is None:
+        return None
+    response: object = row[0]
+    if not isinstance(response, dict) or not all(
+        isinstance(key, str) for key in response
+    ):
+        return None
+    return cast(dict[str, object], response)
+
+
+def save_cached_text2pdf_layout(
+    cache_key: bytes, response: dict[str, object]
+) -> dict[str, object]:
+    try:
+        with open_connection() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO text2pdf_layout_cache (cache_key, response)
+                VALUES (%s, %s::jsonb)
+                ON CONFLICT (cache_key) DO NOTHING
+                """,
+                (cache_key, json.dumps(response, ensure_ascii=False)),
+            )
+            cursor.execute(
+                "SELECT response FROM text2pdf_layout_cache WHERE cache_key = %s",
+                (cache_key,),
+            )
+            row = cursor.fetchone()
+    except UndefinedTable as error:
+        raise RuntimeError(
+            "Text-to-PDF layout cache schema is missing; run database/01_schema.sql."
+        ) from error
+    if row is None:
+        raise RuntimeError("Persisted text-to-PDF layout cache entry was not found")
+    stored_response: object = row[0]
+    if not isinstance(stored_response, dict) or not all(
+        isinstance(key, str) for key in stored_response
+    ):
+        raise TypeError("Persisted text-to-PDF layout cache entry is invalid")
+    return cast(dict[str, object], stored_response)
 
 
 def save_text2pdf_page_plan(

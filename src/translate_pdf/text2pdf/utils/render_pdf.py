@@ -34,6 +34,7 @@ from ..model.prepared_line import PreparedLine
 from ..model.rendered_pdf import RenderedPdf
 from ..model.resolved_font import ResolvedFont
 from ..model.text2pdf_config import Text2PdfConfig
+from ..model.text2pdf_error import Text2PdfError
 from ..model.text_line import TextLine
 from ..model.vertical_bounds import VerticalBounds
 from .error_details import describe_text2pdf_error
@@ -56,12 +57,10 @@ def render_translated_pdf(
     *,
     document_type: DocumentType = DocumentType.MANGA,
     layout_config: LlmConfig | None = None,
+    layout_cache_enabled: bool = True,
     on_page_plan: Callable[[int, dict[str, object]], None] | None = None,
 ) -> RenderedPdf:
-    if not ocr_metadata.success:
-        raise ValueError("OCR step did not complete successfully")
-    if not translation_metadata.success:
-        raise ValueError("Translation step did not complete successfully")
+    _validate_render_steps(ocr_metadata, translation_metadata)
     if translation_config is None:
         translation_config = TranslationProviderConfig()
 
@@ -73,90 +72,22 @@ def render_translated_pdf(
     font_assets: tuple[FontAsset, ...] | None = None
     font_assets_by_family: dict[str, FontAsset] = {}
     font_llm_config = resolve_font_llm_config(config, translation_config)
+    active_llm = _active_page_llm(
+        config, translation_config, layout_config, document_type, font_llm_config
+    )
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
     current_page: int | None = None
-    active_llm = (
-        config.layout or config.llm or layout_config or translation_config
-        if document_type.uses_visual_layout
-        else font_llm_config
-    )
     phase = "open source PDF"
     try:
         with pymupdf.open(source_pdf) as document:
             for page_number, translated_page in translated_pages.items():
                 current_page = page_number
                 phase = "render page"
-                page_index = page_number - 1
-                if not 0 <= page_index < document.page_count:
-                    raise ValueError(f"Page number is outside the PDF: {page_number}")
-                page = document[page_index]
+                page = _load_render_page(document, page_number)
                 ocr_page = ocr_pages[page_number]
-                if len(ocr_page.text) != len(translated_page.text):
-                    raise ValueError(
-                        f"OCR and translation span counts differ on page {page_number}"
-                    )
-                for span_index, (source, translated) in enumerate(
-                    zip(ocr_page.text, translated_page.text, strict=True)
-                ):
-                    if source.text != translated.translation.source_text:
-                        raise ValueError(
-                            f"OCR and translation source text differs on page "
-                            f"{page_number}, span {span_index}"
-                        )
-                if (
-                    config.font_family is None
-                    and config.font_size is None
-                    and config.preserve_style
-                    and all(
-                        source.text == translated.translation.translation
-                        for source, translated in zip(
-                            ocr_page.text, translated_page.text, strict=True
-                        )
-                    )
-                ):
-                    if on_page_plan is not None:
-                        phase = "persist page plan"
-                        on_page_plan(
-                            page_number,
-                            {
-                                "mode": "unchanged",
-                                "llm": active_llm.public_settings,
-                                "document_type": document_type.value,
-                            },
-                        )
-                    logger.info(
-                        "Text-to-PDF page preserved page: %s reason: unchanged translation",
-                        page_number,
-                    )
-                    continue
-                if font_assets is None:
-                    font_assets = load_font_assets(config.fonts_directory)
-                    for asset in font_assets:
-                        font_assets_by_family.setdefault(asset.family.casefold(), asset)
-                if document_type.uses_visual_layout:
-                    visual_llm = (
-                        config.layout
-                        or config.llm
-                        or layout_config
-                        or translation_config
-                    )
-                    plan = render_visual_page(
-                        page,
-                        ocr_page,
-                        translated_page,
-                        config,
-                        font_assets,
-                        document_type,
-                        visual_llm,
-                    )
-                    plan["llm"] = visual_llm.public_settings
-                    plan["document_type"] = document_type.value
-                    if on_page_plan is not None:
-                        phase = "persist page plan"
-                        on_page_plan(page_number, plan)
-                    continue
-                plan = _render_page(
+                _validate_page_translation(ocr_page, translated_page, page_number)
+                plan, unchanged, font_assets = _build_page_plan(
                     document,
                     page,
                     ocr_page,
@@ -165,12 +96,15 @@ def render_translated_pdf(
                     font_assets,
                     font_assets_by_family,
                     font_llm_config,
+                    active_llm,
+                    document_type,
+                    layout_cache_enabled,
                 )
-                plan["llm"] = font_llm_config.public_settings
-                plan["document_type"] = document_type.value
                 if on_page_plan is not None:
                     phase = "persist page plan"
-                    on_page_plan(page_number, plan)
+                _persist_page_plan(
+                    page_number, plan, on_page_plan, unchanged=unchanged
+                )
             current_page = None
             phase = "serialize PDF"
             result = RenderedPdf(
@@ -181,19 +115,207 @@ def render_translated_pdf(
             output_pdf.write_bytes(result.content)
             return result
     except Exception as error:
-        failure = describe_text2pdf_error(
-            error, phase=phase, page=current_page, model=active_llm.model
+        failure = _prepare_render_failure(
+            error, phase, current_page, output_pdf, active_llm
         )
-        try:
-            output_pdf.unlink(missing_ok=True)
-        except OSError as cleanup_error:
-            logger.warning(
-                "Could not remove incomplete PDF error_type: %s",
-                type(cleanup_error).__name__,
-            )
         if failure is error:
             raise
         raise failure from error
+
+
+def _build_page_plan(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+    config: Text2PdfConfig,
+    font_assets: tuple[FontAsset, ...] | None,
+    font_assets_by_family: dict[str, FontAsset],
+    font_llm_config: LlmConfig,
+    active_llm: LlmConfig,
+    document_type: DocumentType,
+    layout_cache_enabled: bool,
+) -> tuple[dict[str, object], bool, tuple[FontAsset, ...] | None]:
+    if _can_preserve_page(ocr_page, translated_page, config):
+        return _unchanged_page_plan(active_llm, document_type), True, font_assets
+    loaded_assets = font_assets
+    if loaded_assets is None:
+        loaded_assets = _load_render_fonts(config, font_assets_by_family)
+    plan = _render_changed_page(
+        document,
+        page,
+        ocr_page,
+        translated_page,
+        config,
+        loaded_assets,
+        font_assets_by_family,
+        font_llm_config,
+        active_llm,
+        document_type,
+        layout_cache_enabled,
+    )
+    return plan, False, loaded_assets
+
+
+def _load_render_fonts(
+    config: Text2PdfConfig,
+    font_assets_by_family: dict[str, FontAsset],
+) -> tuple[FontAsset, ...]:
+    font_assets = load_font_assets(config.fonts_directory)
+    for asset in font_assets:
+        font_assets_by_family.setdefault(asset.family.casefold(), asset)
+    return font_assets
+
+
+def _validate_render_steps(
+    ocr_metadata: Ocr2PdfMetadata,
+    translation_metadata: TranslationMetadata,
+) -> None:
+    if not ocr_metadata.success:
+        raise ValueError("OCR step did not complete successfully")
+    if not translation_metadata.success:
+        raise ValueError("Translation step did not complete successfully")
+
+
+def _active_page_llm(
+    config: Text2PdfConfig,
+    translation_config: TranslationProviderConfig,
+    layout_config: LlmConfig | None,
+    document_type: DocumentType,
+    font_llm_config: LlmConfig,
+) -> LlmConfig:
+    if not document_type.uses_visual_layout:
+        return font_llm_config
+    return config.layout or config.llm or layout_config or translation_config
+
+
+def _prepare_render_failure(
+    error: Exception,
+    phase: str,
+    page_number: int | None,
+    output_pdf: Path,
+    active_llm: LlmConfig,
+) -> Text2PdfError:
+    failure = describe_text2pdf_error(
+        error, phase=phase, page=page_number, model=active_llm.model
+    )
+    try:
+        output_pdf.unlink(missing_ok=True)
+    except OSError as cleanup_error:
+        logger.warning(
+            "Could not remove incomplete PDF error_type: %s",
+            type(cleanup_error).__name__,
+        )
+    return failure
+
+
+def _load_render_page(document: pymupdf.Document, page_number: int) -> pymupdf.Page:
+    page_index = page_number - 1
+    if not 0 <= page_index < document.page_count:
+        raise ValueError(f"Page number is outside the PDF: {page_number}")
+    return document[page_index]
+
+
+def _validate_page_translation(
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+    page_number: int,
+) -> None:
+    if len(ocr_page.text) != len(translated_page.text):
+        raise ValueError(f"OCR and translation span counts differ on page {page_number}")
+    for span_index, (source, translated) in enumerate(
+        zip(ocr_page.text, translated_page.text, strict=True)
+    ):
+        if source.text != translated.translation.source_text:
+            raise ValueError(
+                f"OCR and translation source text differs on page "
+                f"{page_number}, span {span_index}"
+            )
+
+
+def _can_preserve_page(
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+    config: Text2PdfConfig,
+) -> bool:
+    return (
+        config.font_family is None
+        and config.font_size is None
+        and config.preserve_style
+        and all(
+            source.text == translated.translation.translation
+            for source, translated in zip(
+                ocr_page.text, translated_page.text, strict=True
+            )
+        )
+    )
+
+
+def _unchanged_page_plan(
+    llm_config: LlmConfig,
+    document_type: DocumentType,
+) -> dict[str, object]:
+    return {
+        "mode": "unchanged",
+        "llm": llm_config.public_settings,
+        "document_type": document_type.value,
+    }
+
+
+def _persist_page_plan(
+    page_number: int,
+    plan: dict[str, object],
+    on_page_plan: Callable[[int, dict[str, object]], None] | None,
+    *,
+    unchanged: bool,
+) -> None:
+    if on_page_plan is not None:
+        on_page_plan(page_number, plan)
+    if unchanged:
+        logger.info(
+            "Text-to-PDF page preserved page: %s reason: unchanged translation",
+            page_number,
+        )
+
+
+def _render_changed_page(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    ocr_page: PageMetadata,
+    translated_page: TranslatedPageMetadata,
+    config: Text2PdfConfig,
+    font_assets: tuple[FontAsset, ...],
+    font_assets_by_family: dict[str, FontAsset],
+    font_llm_config: LlmConfig,
+    active_llm: LlmConfig,
+    document_type: DocumentType,
+    layout_cache_enabled: bool,
+) -> dict[str, object]:
+    if document_type.uses_visual_layout:
+        plan = render_visual_page(
+            page,
+            ocr_page,
+            translated_page,
+            config,
+            font_assets,
+            document_type,
+            active_llm,
+            layout_cache_enabled=layout_cache_enabled,
+        )
+    else:
+        plan = _render_page(
+            document,
+            page,
+            ocr_page,
+            translated_page,
+            config,
+            font_assets,
+            font_assets_by_family,
+            font_llm_config,
+        )
+    plan["llm"] = active_llm.public_settings
+    plan["document_type"] = document_type.value
+    return plan
 
 
 def _render_page(
@@ -210,63 +332,160 @@ def _render_page(
     if not lines:
         return {"lines": [], "recommendations": {}}
     padding = config.box_padding_rem * PDF_POINTS_PER_REM
-    page_bounds = page.rect
-    vertical_bounds = _resolve_vertical_bounds(lines, page_bounds, padding)
-    recommendations: dict[int, FontRecommendation] = {}
-    if config.font_family is None and font_assets:
-        recommendations = evaluate_page_fonts(
-            ocr_page.page,
-            page.rect.width,
-            page.rect.height,
-            lines,
-            font_assets,
-            llm_config=font_llm_config,
-        )
+    vertical_bounds = _resolve_vertical_bounds(lines, page.rect, padding)
+    recommendations = _recommend_page_fonts(
+        ocr_page, lines, config, font_assets, font_llm_config, page.rect
+    )
+    prepared = _prepare_render_lines(
+        document,
+        page,
+        lines,
+        vertical_bounds,
+        recommendations,
+        config,
+        font_assets_by_family,
+        padding,
+    )
+    _draw_prepared_lines(page, prepared, config)
+    return _rendered_page_plan(prepared, recommendations)
 
+
+def _recommend_page_fonts(
+    ocr_page: PageMetadata,
+    lines: list[TextLine],
+    config: Text2PdfConfig,
+    font_assets: tuple[FontAsset, ...],
+    font_llm_config: LlmConfig,
+    page_bounds: pymupdf.Rect,
+) -> dict[int, FontRecommendation]:
+    if config.font_family is not None or not font_assets:
+        return {}
+    return evaluate_page_fonts(
+        ocr_page.page,
+        page_bounds.width,
+        page_bounds.height,
+        lines,
+        font_assets,
+        llm_config=font_llm_config,
+    )
+
+
+def _prepare_render_lines(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    lines: list[TextLine],
+    vertical_bounds: list[VerticalBounds],
+    recommendations: dict[int, FontRecommendation],
+    config: Text2PdfConfig,
+    font_assets_by_family: dict[str, FontAsset],
+    padding: float,
+) -> list[PreparedLine]:
     font_cache: dict[str, ResolvedFont] = {}
     prepared: list[PreparedLine] = []
     for line_index, (line, vertical) in enumerate(zip(lines, vertical_bounds)):
-        recommendation = recommendations.get(line_index)
-        family = config.font_family or (
-            recommendation.family
-            if recommendation is not None
-            else line.font_family or _default_asset_family(font_assets_by_family)
-        )
-        cache_key = family.casefold()
-        font = font_cache.get(cache_key)
-        if font is None:
-            font = _resolve_font(
-                document,
-                page,
-                family,
-                line_index,
-                font_assets_by_family,
-            )
-            font_cache[cache_key] = font
-        font = _ensure_font_coverage(
-            page,
-            font,
-            line.translated_text,
-            line_index,
-            font_assets_by_family,
-            font_cache,
-        )
-        prepared_line = _prepare_line(
+        prepared_line = _prepare_render_line(
+            document,
             page,
             line,
             vertical,
+            line_index,
             lines,
             vertical_bounds,
-            font,
+            recommendations.get(line_index),
             config,
+            font_assets_by_family,
+            font_cache,
             padding,
-            recommendation.font_size_scale
-            if recommendation is not None and config.font_size is None
-            else 1.0,
         )
         if prepared_line is not None:
             prepared.append(prepared_line)
+    return prepared
 
+
+def _prepare_render_line(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    line: TextLine,
+    vertical: VerticalBounds,
+    line_index: int,
+    lines: list[TextLine],
+    vertical_bounds: list[VerticalBounds],
+    recommendation: FontRecommendation | None,
+    config: Text2PdfConfig,
+    font_assets_by_family: dict[str, FontAsset],
+    font_cache: dict[str, ResolvedFont],
+    padding: float,
+) -> PreparedLine | None:
+    family = _line_font_family(line, recommendation, config, font_assets_by_family)
+    font = _resolved_line_font(
+        document,
+        page,
+        line,
+        family,
+        line_index,
+        font_assets_by_family,
+        font_cache,
+    )
+    scale = (
+        recommendation.font_size_scale
+        if recommendation is not None and config.font_size is None
+        else 1.0
+    )
+    return _prepare_line(
+        page,
+        line,
+        vertical,
+        lines,
+        vertical_bounds,
+        font,
+        config,
+        padding,
+        scale,
+    )
+
+
+def _line_font_family(
+    line: TextLine,
+    recommendation: FontRecommendation | None,
+    config: Text2PdfConfig,
+    font_assets_by_family: dict[str, FontAsset],
+) -> str:
+    if config.font_family:
+        return config.font_family
+    if recommendation is not None:
+        return recommendation.family
+    return line.font_family or _default_asset_family(font_assets_by_family)
+
+
+def _resolved_line_font(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    line: TextLine,
+    family: str,
+    line_index: int,
+    font_assets_by_family: dict[str, FontAsset],
+    font_cache: dict[str, ResolvedFont],
+) -> ResolvedFont:
+    cache_key = family.casefold()
+    font = font_cache.get(cache_key)
+    if font is None:
+        font = _resolve_font(document, page, family, line_index, font_assets_by_family)
+        font_cache[cache_key] = font
+    return _ensure_font_coverage(
+        page,
+        font,
+        line.translated_text,
+        line_index,
+        font_assets_by_family,
+        font_cache,
+    )
+
+
+def _draw_prepared_lines(
+    page: pymupdf.Page,
+    prepared: list[PreparedLine],
+    config: Text2PdfConfig,
+) -> None:
     # Draw every cover before writing any translation so overlapping source
     # regions cannot paint over text inserted for a preceding line.
     for prepared_line in prepared:
@@ -286,6 +505,12 @@ def _render_page(
             prepared_line.font_size,
             _rgb(config.text_color),
         )
+
+
+def _rendered_page_plan(
+    prepared: list[PreparedLine],
+    recommendations: dict[int, FontRecommendation],
+) -> dict[str, object]:
     return {
         "recommendations": {
             str(index): asdict(recommendation)
@@ -361,7 +586,7 @@ def _ensure_font_coverage(
                     page, asset.path, line_index, asset.metrics, asset.pdf_font
                 )
                 font_cache[key] = replacement
-        except Exception as error:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as error:
             logger.warning(
                 "Could not load covering font family %s (%s)",
                 asset.family,
@@ -478,43 +703,50 @@ def _join_line_span_text(group: list[LineSpan], *, translated: bool) -> str:
         value = (
             span.translated.translation.translation if translated else span.source.text
         )
-        if previous_span is not None and chunks:
-            previous_box = previous_span.source.bounding_box
-            current_box = span.source.bounding_box
-            gap = current_box.x - (previous_box.x + previous_box.width)
-            separation = max(
-                1.0,
-                min(
-                    3.0,
-                    min(
-                        _read_font_size(previous_span.source.font_size),
-                        _read_font_size(span.source.font_size),
-                    )
-                    * 0.15,
-                ),
-            )
-            previous_value = chunks[-1]
-            source_boundary = (
-                previous_span.source.text[-1].isspace() or span.source.text[0].isspace()
-            )
-            adjacent_single_characters = (
-                len(previous_span.source.text.strip()) == 1
-                and len(span.source.text.strip()) == 1
-            )
-            if (
-                (
-                    source_boundary
-                    or (gap > separation and not adjacent_single_characters)
-                )
-                and previous_value
-                and value
-                and not previous_value[-1].isspace()
-                and not value[0].isspace()
-            ):
-                chunks.append(" ")
+        if previous_span is not None and chunks and _needs_span_separator(
+            previous_span, span, chunks[-1], value
+        ):
+            chunks.append(" ")
         chunks.append(value)
         previous_span = span
     return "".join(chunks)
+
+
+def _needs_span_separator(
+    previous_span: LineSpan,
+    span: LineSpan,
+    previous_value: str,
+    value: str,
+) -> bool:
+    if not previous_value or not value:
+        return False
+    if previous_value[-1].isspace() or value[0].isspace():
+        return False
+    previous_text = previous_span.source.text
+    current_text = span.source.text
+    source_boundary = previous_text[-1].isspace() or current_text[0].isspace()
+    if source_boundary:
+        return True
+    adjacent_single_characters = (
+        len(previous_text.strip()) == 1 and len(current_text.strip()) == 1
+    )
+    if adjacent_single_characters:
+        return False
+    previous_box = previous_span.source.bounding_box
+    current_box = span.source.bounding_box
+    gap = current_box.x - (previous_box.x + previous_box.width)
+    separation = max(
+        1.0,
+        min(
+            3.0,
+            min(
+                _read_font_size(previous_span.source.font_size),
+                _read_font_size(span.source.font_size),
+            )
+            * 0.15,
+        ),
+    )
+    return gap > separation
 
 
 def _union_bounding_boxes(boxes: list[BoundingBox]) -> BoundingBox:
@@ -675,7 +907,7 @@ def _insert_text(
         if remaining_height >= 0:
             return
         current_size = max(0.1, current_size * 0.9)
-        if current_size == 0.1:
+        if current_size <= 0.1:
             break
     raise ValueError("Translated text cannot fit inside the page bounds")
 
@@ -687,63 +919,91 @@ def _resolve_font(
     span_index: int,
     font_assets_by_family: dict[str, FontAsset],
 ) -> ResolvedFont:
-    if family:
-        font_path = Path(family)
-        if font_path.is_file():
-            try:
-                return _insert_font_file(page, font_path, span_index)
-            except Exception as error:  # noqa: BLE001
-                logger.warning(
-                    "Could not load configured font file %s (%s); using fallback",
-                    font_path.name,
-                    type(error).__name__,
-                )
+    configured = _resolve_named_font(
+        document, page, family, span_index, font_assets_by_family
+    )
+    if configured is not None:
+        return configured
+    return _resolve_default_font(page, family, span_index, font_assets_by_family)
 
-        asset = font_assets_by_family.get(family.casefold())
-        if asset is not None:
-            try:
-                return _insert_font_file(
-                    page,
-                    asset.path,
-                    span_index,
-                    asset.metrics,
-                    asset.pdf_font,
-                )
-            except Exception as error:  # noqa: BLE001
-                logger.warning(
-                    "Could not load selected font family %s (%s); using fallback",
-                    family,
-                    type(error).__name__,
-                )
 
-        embedded = _find_embedded_font(document, page, family)
-        if embedded is not None:
-            font_bytes = embedded
-            resource_name = _available_font_resource_name(page, span_index)
-            try:
-                try:
-                    pillow_metrics = ImageFont.truetype(BytesIO(font_bytes), size=1000)
-                except OSError:
-                    pillow_metrics = None
-                page.insert_font(fontname=resource_name, fontbuffer=font_bytes)
-                return ResolvedFont(
-                    resource_name,
-                    pymupdf.Font(fontbuffer=font_bytes),
-                    pillow_metrics,
-                )
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "Could not reuse embedded PDF font family: %s; using fallback",
-                    family,
-                )
+def _resolve_named_font(
+    document: pymupdf.Document,
+    page: pymupdf.Page,
+    family: str,
+    span_index: int,
+    font_assets_by_family: dict[str, FontAsset],
+) -> ResolvedFont | None:
+    if not family:
+        return None
+
+    font_path = Path(family)
+    if font_path.is_file():
+        try:
+            return _insert_font_file(page, font_path, span_index)
+        except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as error:
+            logger.warning(
+                "Could not load configured font file %s (%s); using fallback",
+                font_path.name,
+                type(error).__name__,
+            )
+
+    asset = font_assets_by_family.get(family.casefold())
+    if asset is not None:
+        try:
+            return _insert_font_file(
+                page, asset.path, span_index, asset.metrics, asset.pdf_font
+            )
+        except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as error:
+            logger.warning(
+                "Could not load selected font family %s (%s); using fallback",
+                family,
+                type(error).__name__,
+            )
+
+    embedded = _find_embedded_font(document, page, family)
+    if embedded is not None:
+        resolved = _resolve_embedded_font(page, embedded, family, span_index)
+        if resolved is not None:
+            return resolved
 
     builtin_name = _builtin_font_name(family)
     if builtin_name is not None:
         try:
             return ResolvedFont(builtin_name, pymupdf.Font(fontname=builtin_name))
-        except Exception:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase):
             logger.warning("Could not load built-in font family: %s", family)
+    return None
 
+
+def _resolve_embedded_font(
+    page: pymupdf.Page, font_bytes: bytes, family: str, span_index: int
+) -> ResolvedFont | None:
+    resource_name = _available_font_resource_name(page, span_index)
+    try:
+        try:
+            pillow_metrics = ImageFont.truetype(BytesIO(font_bytes), size=1000)
+        except OSError:
+            pillow_metrics = None
+        page.insert_font(fontname=resource_name, fontbuffer=font_bytes)
+        return ResolvedFont(
+            resource_name,
+            pymupdf.Font(fontbuffer=font_bytes),
+            pillow_metrics,
+        )
+    except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase):
+        logger.warning(
+            "Could not reuse embedded PDF font family: %s; using fallback", family
+        )
+        return None
+
+
+def _resolve_default_font(
+    page: pymupdf.Page,
+    family: str,
+    span_index: int,
+    font_assets_by_family: dict[str, FontAsset],
+) -> ResolvedFont:
     fallback_asset = font_assets_by_family.get("noto sans jp")
     if fallback_asset is None:
         fallback_asset = font_assets_by_family.get("noto sans")
@@ -756,7 +1016,7 @@ def _resolve_font(
                 fallback_asset.metrics,
                 fallback_asset.pdf_font,
             )
-        except Exception as error:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as error:
             logger.warning(
                 "Could not load default font asset %s (%s)",
                 fallback_asset.path.name,
@@ -765,7 +1025,7 @@ def _resolve_font(
 
     try:
         return ResolvedFont("japan", pymupdf.Font(fontname="japan"))
-    except Exception:  # noqa: BLE001
+    except (RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase):
         logger.warning("Could not load a font family or the built-in fallback")
         return ResolvedFont("helv", pymupdf.Font(fontname="helv"))
 

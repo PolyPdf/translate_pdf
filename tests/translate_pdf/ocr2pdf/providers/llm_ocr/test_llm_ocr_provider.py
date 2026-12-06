@@ -70,10 +70,13 @@ def test_page_count_iteration_and_requested_page_validation(
 
     assert provider.name == "llm_ocr"
     assert provider.get_page_count(Path("input.pdf")) == 2
-    assert [item.page_number for item in provider.extract_pages(Path("input.pdf"), OCRConfig())] == [1, 2]
-    assert [item.page_number for item in provider.extract_pages_for_numbers(Path("input.pdf"), OCRConfig(), [2])] == [2]
+    input_path = Path("input.pdf")
+    ocr_config = OCRConfig()
+    assert [item.page_number for item in provider.extract_pages(input_path, ocr_config)] == [1, 2]
+    assert [item.page_number for item in provider.extract_pages_for_numbers(input_path, ocr_config, [2])] == [2]
+    invalid_pages = provider.extract_pages(input_path, ocr_config, [0])
     with pytest.raises(ValueError, match="outside the PDF"):
-        list(provider.extract_pages(Path("input.pdf"), OCRConfig(), [0]))
+        list(invalid_pages)
 
 
 def test_page_image_rendering_builds_absolute_page_bounds(
@@ -123,8 +126,9 @@ def test_read_image_retries_validation_then_parses_response(
 def test_image_response_rejects_invalid_model_outputs(
     response: SimpleNamespace, reason: str
 ) -> None:
+    page_bounds = BoundingBox(0, 0, 100, 100)
     with pytest.raises(LlmOcrResponseError, match=reason):
-        _parse_image_response(response, BoundingBox(0, 0, 100, 100))
+        _parse_image_response(response, page_bounds)
 
 
 def test_image_response_parsing_maps_schema_errors_and_success() -> None:
@@ -133,8 +137,9 @@ def test_image_response_parsing_maps_schema_errors_and_success() -> None:
     assert result[0].text == "ok"
     assert result[0].bounding_box == BoundingBox(3, 4, 2, 4)
 
+    malformed_spans_response = _response("{\"spans\":\"wrong\"}")
     with pytest.raises(LlmOcrResponseError, match="spans"):
-        _parse_image_response(_response("{\"spans\":\"wrong\"}"), page_bounds)
+        _parse_image_response(malformed_spans_response, page_bounds)
 
     non_string = _response(5)
     with pytest.raises(LlmOcrResponseError, match="no final answer"):
@@ -147,8 +152,9 @@ def test_terminal_validation_error_reports_retry_and_fallback_flags(
     provider = LlmOcrProvider(LlmOcrConfig())
     monkeypatch.setattr(provider, "_request_image", lambda *args: _response("not json"))
 
+    image_bounds = BoundingBox(0, 0, 10, 10)
     with pytest.raises(LlmOcrResponseError) as error:
-        provider._read_image("image", "jpn", BoundingBox(0, 0, 10, 10), 7)
+        provider._read_image("image", "jpn", image_bounds, 7)
 
     assert not error.value.retryable
     assert error.value.fallbackable
@@ -159,8 +165,9 @@ def test_terminal_validation_error_reports_retry_and_fallback_flags(
         "_request_image",
         lambda *args: _response("{}", "length"),
     )
+    image_bounds = BoundingBox(0, 0, 10, 10)
     with pytest.raises(LlmOcrResponseError) as non_retryable:
-        provider._read_image("image", "jpn", BoundingBox(0, 0, 10, 10), 7)
+        provider._read_image("image", "jpn", image_bounds, 7)
     assert not non_retryable.value.retryable
     assert not non_retryable.value.fallbackable
 
@@ -170,9 +177,10 @@ def test_zero_response_attempt_limit_raises_exhausted_runtime_error(
 ) -> None:
     provider = LlmOcrProvider(LlmOcrConfig())
     monkeypatch.setattr(llm_module, "LLM_OCR_MAX_RESPONSE_ATTEMPTS", 0)
+    image_bounds = BoundingBox(0, 0, 10, 10)
 
     with pytest.raises(RuntimeError, match="attempts exhausted"):
-        provider._read_image("image", "jpn", BoundingBox(0, 0, 10, 10), 1)
+        provider._read_image("image", "jpn", image_bounds, 1)
 
 
 def test_extract_page_success_and_non_fallbackable_error(
@@ -181,15 +189,19 @@ def test_extract_page_success_and_non_fallbackable_error(
     provider = LlmOcrProvider(LlmOcrConfig())
     monkeypatch.setattr(provider, "_render_page_image", lambda *args: ("image", BoundingBox(0, 0, 10, 10)))
     monkeypatch.setattr(provider, "_read_image", lambda *args: [_span(), _span("second")])
+    page = FakePage()
+    ocr_config = OCRConfig()
 
-    result = provider._extract_page(FakePage(), 2, OCRConfig())
+    result = provider._extract_page(page, 2, ocr_config)
     assert result.text == "recognized\nsecond\n"
     assert result.ocr_attempted
 
     error = LlmOcrResponseError("cannot retry", retryable=False)
     monkeypatch.setattr(provider, "_read_image", lambda *args: (_ for _ in ()).throw(error))
+    page = FakePage()
+    ocr_config = OCRConfig()
     with pytest.raises(LlmOcrResponseError) as raised:
-        provider._extract_page(FakePage(), 2, OCRConfig())
+        provider._extract_page(page, 2, ocr_config)
     assert raised.value is error
 
 
@@ -247,8 +259,10 @@ def test_rapidocr_fallback_failure_becomes_non_retryable_error(
         return fallback
 
     monkeypatch.setattr(llm_module.RapidOCRProvider, "extract_page", fallback_page)
+    page = FakePage()
+    ocr_config = OCRConfig()
     with pytest.raises(LlmOcrResponseError, match=expected) as error:
-        provider._extract_page(FakePage(), 2, OCRConfig())
+        provider._extract_page(page, 2, ocr_config)
     assert not error.value.retryable
 
 

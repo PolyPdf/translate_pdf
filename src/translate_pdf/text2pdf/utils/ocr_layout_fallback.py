@@ -1,4 +1,3 @@
-import re
 from math import isfinite
 
 import pymupdf
@@ -8,6 +7,7 @@ from ...translate.model.metadata import TranslatedPageMetadata
 from ..model.font_asset import FontAsset
 from ..model.layout_placement import LayoutPlacement
 from ..model.text2pdf_config import Text2PdfConfig
+from .background_color import sample_background_color
 from .font_coverage import build_font_coverage
 
 
@@ -47,16 +47,12 @@ def build_ocr_layout_fallback(
         )
         if rect.is_empty:
             raise ValueError("OCR layout fallback has an out-of-page source span")
-        color = (
-            _background_color(page, rect)
-            if config.preserve_style
-            else config.background_color
-        )
-        text_color = (
-            ("#000000" if _luminance(color) > 0.5 else "#ffffff")
-            if config.preserve_style
-            else config.text_color
-        )
+        if config.preserve_style:
+            color = sample_background_color(page, rect)
+            text_color = "#000000" if _luminance(color) > 0.5 else "#ffffff"
+        else:
+            color = config.background_color
+            text_color = config.text_color
         placements.append(
             LayoutPlacement(
                 span_ids=(span_id,),
@@ -76,38 +72,16 @@ def build_ocr_layout_fallback(
 
 
 def _read_font_size(value: str) -> float:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:px|pt)?\s*", value)
-    if match is None:
+    normalized = value.strip()
+    for unit in ("px", "pt"):
+        if normalized.endswith(unit):
+            normalized = normalized[: -len(unit)].strip()
+            break
+    integer, decimal_point, fractional = normalized.partition(".")
+    if not integer.isdecimal() or (decimal_point and not fractional.isdecimal()):
         return 12.0
-    size = float(match.group(1))
+    size = float(normalized)
     return size if isfinite(size) and size > 0 else 12.0
-
-
-def _background_color(page: pymupdf.Page, rect: pymupdf.Rect) -> str:
-    pixmap = page.get_pixmap(clip=rect, dpi=72, alpha=False)
-    if pixmap.width == 0 or pixmap.height == 0:
-        return "#ffffff"
-    band_x = max(1, pixmap.width // 10)
-    band_y = max(1, pixmap.height // 10)
-    pixels = pixmap.samples
-    channels = 3
-    border: list[tuple[int, int, int]] = []
-    for y in range(pixmap.height):
-        for x in range(pixmap.width):
-            if (
-                x >= band_x
-                and x < pixmap.width - band_x
-                and y >= band_y
-                and y < pixmap.height - band_y
-            ):
-                continue
-            offset = (y * pixmap.width + x) * channels
-            border.append((pixels[offset], pixels[offset + 1], pixels[offset + 2]))
-    values = tuple(
-        sorted(pixel[channel] for pixel in border)[len(border) // 2]
-        for channel in range(channels)
-    )
-    return "#" + "".join(f"{value:02x}" for value in values)
 
 
 def _luminance(color: str) -> float:

@@ -72,7 +72,8 @@ def test_parse_config_defaults_overrides_and_global_llm(tmp_path: Path) -> None:
     assert config.document_name == "sample"
     assert config.input_directory == tmp_path / "in"
     assert config.output_directory == tmp_path / "out"
-    assert config.no_cache and not config.write_artifacts
+    assert config.no_cache
+    assert not config.write_artifacts
     assert config.ocr.max_workers == 3
     assert config.translation.model == "deepseek/global"
     assert config.translation.context_window_tokens == 10000
@@ -143,16 +144,18 @@ def test_parse_legacy_and_current_configuration_forms() -> None:
 
 
 def test_config_readers_cover_types_bounds_and_paths(tmp_path: Path) -> None:
+    empty_keys: set[str] = set()
     for value, allowed, error in (
         (None, False, TypeError),
         (1, False, TypeError),
         ({1: "x"}, False, TypeError),
         ({"x": 1}, True, ValueError),
     ):
-        with pytest.raises(error):
-            if value == {"x": 1}:
-                app_config._reject_unknown_keys(value, set(), "test")
-            else:
+        if value == {"x": 1}:
+            with pytest.raises(error):
+                app_config._reject_unknown_keys(value, empty_keys, "test")
+        else:
+            with pytest.raises(error):
                 app_config._as_mapping(value, "test", allow_empty_document=allowed)
     assert app_config._as_mapping(None, "root", allow_empty_document=True) == {}
     app_config._reject_unknown_keys({"known": 1}, {"known"}, "test")
@@ -207,8 +210,9 @@ def test_config_readers_cover_types_bounds_and_paths(tmp_path: Path) -> None:
     assert app_config._read_fraction(1, "f") == 1
     with pytest.raises(TypeError):
         app_config._read_fraction(True, "f")
+    infinity = float("inf")
     with pytest.raises(ValueError):
-        app_config._read_fraction(float("inf"), "f")
+        app_config._read_fraction(infinity, "f")
 
 
 def test_config_rejects_unknown_keys_and_invalid_overrides() -> None:

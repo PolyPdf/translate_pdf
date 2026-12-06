@@ -36,6 +36,7 @@ def run_text2pdf_step(
     *,
     document_type: DocumentType = DocumentType.MANGA,
     layout_config: LlmConfig | None = None,
+    layout_cache_enabled: bool = True,
     on_rendered_pdf: Callable[[RenderedPdf], None] | None = None,
     write_artifacts: bool = True,
 ) -> Path:
@@ -75,6 +76,7 @@ def run_text2pdf_step(
                 translation_config,
                 document_type=document_type,
                 layout_config=layout_config,
+                layout_cache_enabled=layout_cache_enabled,
                 on_page_plan=lambda number, plan: save_text2pdf_page_plan(
                     run_id, number, plan
                 ),
@@ -116,14 +118,12 @@ def run_text2pdf_step(
                 token_usage=token_usage.snapshot(),
                 write_artifacts=write_artifacts,
             )
-        except Exception as reporting_error:  # noqa: BLE001
+        except Exception as reporting_error:
             # A failed report must never replace the original processing error.
-            logger.error(
-                "Could not write Text-to-PDF failure report run_id: %s "
-                "report_error_type: %s original_failure: %s",
+            logger.exception(
+                "Could not write Text-to-PDF failure report run_id: %s error_type: %s",
                 run_id,
                 type(reporting_error).__name__,
-                failure,
             )
         if failure is error:
             raise

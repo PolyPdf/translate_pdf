@@ -12,34 +12,18 @@ class LlmConfig:
     api_key: str | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        for name, value in (("model", self.model), ("api_base", self.api_base)):
-            if value is None and name != "model":
-                continue
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} must be a non-empty string")
+        _validate_required_text("model", self.model)
+        if self.api_base is not None:
+            _validate_required_text("api_base", self.api_base)
         if self.api_key is not None and (
             not isinstance(self.api_key, str) or not self.api_key.strip()
         ):
             raise ValueError("API_KEY_LLM must be a non-empty string or null")
-        for name, token_limit in (
-            ("context_window_tokens", self.context_window_tokens),
-            ("max_output_tokens", self.max_output_tokens),
-        ):
-            if token_limit is not None and (
-                isinstance(token_limit, bool)
-                or not isinstance(token_limit, int)
-                or token_limit < 1
-            ):
-                raise ValueError(f"{name} must be a positive integer or null")
-        if (
-            self.context_window_tokens is not None
-            and self.max_output_tokens is not None
-            and self.context_window_tokens <= self.max_output_tokens
-        ):
-            raise ValueError(
-                "context_window_tokens must exceed max_output_tokens to leave "
-                "room for the input"
-            )
+        _validate_token_limit("context_window_tokens", self.context_window_tokens)
+        _validate_token_limit("max_output_tokens", self.max_output_tokens)
+        _validate_context_window(
+            self.context_window_tokens, self.max_output_tokens
+        )
 
     @property
     def resolved_api_base(self) -> str | None:
@@ -60,3 +44,30 @@ class LlmConfig:
             "context_window_tokens": self.context_window_tokens,
             "max_output_tokens": self.max_output_tokens,
         }
+
+
+def _validate_required_text(setting_name: str, value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{setting_name} must be a non-empty string")
+
+
+def _validate_token_limit(setting_name: str, value: int | None) -> None:
+    if value is not None and (
+        isinstance(value, bool) or not isinstance(value, int) or value < 1
+    ):
+        raise ValueError(f"{setting_name} must be a positive integer or null")
+
+
+def _validate_context_window(
+    context_window_tokens: int | None,
+    max_output_tokens: int | None,
+) -> None:
+    if (
+        context_window_tokens is not None
+        and max_output_tokens is not None
+        and context_window_tokens <= max_output_tokens
+    ):
+        raise ValueError(
+            "context_window_tokens must exceed max_output_tokens to leave "
+            "room for the input"
+        )

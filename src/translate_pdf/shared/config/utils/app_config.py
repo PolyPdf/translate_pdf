@@ -7,8 +7,6 @@ from typing import Protocol, cast
 
 from dotenv import load_dotenv
 
-from ....end2end.model.constant import PROJECT_ROOT
-from ....end2end.model.end2end_config import End2EndConfig
 from ....ocr2pdf.model.ocr_config import OCRConfig
 from ....ocr2pdf.model.ocr_dpi import OCRDpi
 from ....ocr2pdf.model.ocr_language import OCRLanguage
@@ -21,7 +19,8 @@ from ...litellm.model.llm_config import LlmConfig
 from ...litellm.utils.api_key import resolve_api_key
 from ..model.app_config import AppConfig
 from ..model.app_config_error import AppConfigError
-from ..model.constant import APP_CONFIG_FILE_NAME
+from ..model.constant import APP_CONFIG_FILE_NAME, PROJECT_ROOT
+from ..model.end2end_config import End2EndConfig
 
 
 class _YamlModule(Protocol):
@@ -610,7 +609,8 @@ def _reject_unknown_keys(
 
 
 def _read_enum[E: Enum](enum_type: type[E], value: object, setting_path: str) -> E:
-    for member in enum_type:
+    members = tuple(dict.fromkeys(enum_type.__members__.values()))
+    for member in members:
         if isinstance(value, str) and (
             value.casefold() == member.name.casefold()
             or value.casefold() == str(member.value).casefold()
@@ -623,7 +623,7 @@ def _read_enum[E: Enum](enum_type: type[E], value: object, setting_path: str) ->
             and value == member.value
         ):
             return member
-    choices = ", ".join(member.name.casefold() for member in enum_type)
+    choices = ", ".join(member.name.casefold() for member in members)
     raise ValueError(f"{setting_path} must be one of: {choices}")
 
 

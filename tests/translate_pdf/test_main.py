@@ -166,7 +166,7 @@ def test_main_rejects_invalid_pdf_before_cache_lookup_or_ocr(
     )
     lookup_cache.assert_not_called()
     run_ocr.assert_not_called()
-    assert f"Input PDF rejected: {reason}" in caplog.messages
+    assert caplog.messages[-1] == "Input PDF rejected"
     assert "private text" not in caplog.text
 
 

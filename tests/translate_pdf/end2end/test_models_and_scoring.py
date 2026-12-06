@@ -1,5 +1,3 @@
-from typing import cast
-
 import pytest
 
 from translate_pdf.end2end.model.constant import PROJECT_ROOT
@@ -11,6 +9,10 @@ from translate_pdf.end2end.utils.scoring import (
     score_words,
     synonym_map,
     tokenize,
+)
+from translate_pdf.shared.config.model.end2end_config import (
+    _validate_final_language,
+    _validate_repetitions,
 )
 
 
@@ -25,16 +27,26 @@ def test_end2end_config_defaults_and_valid_overrides() -> None:
     assert configured.final_language == "fr"
 
 
-@pytest.mark.parametrize("language", ["", " ", " spa", "spa ", "español", None])
-def test_end2end_config_rejects_invalid_final_language(language: object) -> None:
+@pytest.mark.parametrize("language", ["", " ", " spa", "spa ", "español"])
+def test_end2end_config_rejects_invalid_final_language(language: str) -> None:
     with pytest.raises(ValueError, match="final_language"):
-        End2EndConfig(final_language=cast(str, language))
+        End2EndConfig(final_language=language)
 
 
-@pytest.mark.parametrize("repetitions", [True, 0, -1, 1.5])
-def test_end2end_config_rejects_invalid_repetitions(repetitions: object) -> None:
+def test_end2end_config_rejects_non_string_final_language() -> None:
+    with pytest.raises(ValueError, match="final_language"):
+        _validate_final_language(None)
+
+
+@pytest.mark.parametrize("repetitions", [True, 0, -1])
+def test_end2end_config_rejects_invalid_repetitions(repetitions: int) -> None:
     with pytest.raises(ValueError, match="repetitions"):
-        End2EndConfig(repetitions=cast(int, repetitions))
+        End2EndConfig(repetitions=repetitions)
+
+
+def test_end2end_config_rejects_non_integer_repetitions() -> None:
+    with pytest.raises(ValueError, match="repetitions"):
+        _validate_repetitions(1.5)
 
 
 @pytest.mark.parametrize("field", ["minimum_score", "maximum_drop"])
@@ -44,13 +56,17 @@ def test_end2end_config_rejects_invalid_score_limits(field: str, value: object) 
         End2EndConfig(**{field: value})
 
 
-def test_end2end_config_rejects_conflicting_selection_and_bad_baseline() -> None:
+def test_end2end_config_rejects_conflicting_selection() -> None:
     with pytest.raises(ValueError, match="Choose"):
         End2EndConfig(file="a.pdf", cases=("a",))
+
+
+@pytest.mark.parametrize("baseline_suite_id", [0, True])
+def test_end2end_config_rejects_invalid_baseline_suite_id(
+    baseline_suite_id: int | bool,
+) -> None:
     with pytest.raises(ValueError, match="baseline_suite_id"):
-        End2EndConfig(baseline_suite_id=0)
-    with pytest.raises(ValueError, match="baseline_suite_id"):
-        End2EndConfig(baseline_suite_id=True)
+        End2EndConfig(baseline_suite_id=baseline_suite_id)
 
 
 def test_word_score_empty_reference_and_errors() -> None:
@@ -68,12 +84,21 @@ def test_synonyms_are_validated_and_scored() -> None:
     score = score_words(("the quick fox",), "the fast fox", synonyms)
     assert score.score == 100
     assert score.synonym_words == 1
-    with pytest.raises(ValueError, match="at least two"):
-        synonym_map((("only",),))
-    with pytest.raises(ValueError, match="unique single words"):
-        synonym_map((("two words", "another"),))
-    with pytest.raises(ValueError, match="unique single words"):
-        synonym_map((("fast", "quick"), ("fast", "rapid")))
+
+
+@pytest.mark.parametrize(
+    ("groups", "message"),
+    [
+        ((("only",),), "at least two"),
+        ((("two words", "another"),), "unique single words"),
+        ((("fast", "quick"), ("fast", "rapid")), "unique single words"),
+    ],
+)
+def test_synonym_map_rejects_invalid_groups(
+    groups: tuple[tuple[str, ...], ...], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        synonym_map(groups)
 
 
 def test_word_scoring_covers_exact_substitution_omission_and_addition() -> None:

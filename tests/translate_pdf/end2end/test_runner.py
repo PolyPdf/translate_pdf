@@ -258,16 +258,18 @@ def test_run_suite_rejects_invalid_options_before_database_work(
 ) -> None:
     monkeypatch.setattr(runner, "require_dev_mode", lambda: None)
     monkeypatch.setattr(runner, "verify_benchmark_schema", lambda: pytest.fail("schema check must not run"))
+    config = _config(tmp_path)
     with pytest.raises(ValueError, match=message):
-        run_suite(_config(tmp_path), **kwargs)
+        run_suite(config, **kwargs)
 
 
 def test_run_suite_requires_dev_mode_and_valid_pdf_page_count(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(runner, "require_dev_mode", lambda: (_ for _ in ()).throw(End2EndSetupError("disabled")))
+    config = _config(tmp_path)
     with pytest.raises(End2EndSetupError):
-        run_suite(_config(tmp_path))
+        run_suite(config)
     monkeypatch.setattr(runner, "require_dev_mode", lambda: None)
     monkeypatch.setattr(runner, "verify_benchmark_schema", lambda: None)
     case = make_case(
@@ -279,8 +281,9 @@ def test_run_suite_requires_dev_mode_and_valid_pdf_page_count(
     )
     case.pdf.write_bytes(make_pdf(("one page",)))
     monkeypatch.setattr(runner, "load_cases", lambda manifest: [case])
+    config = _config(tmp_path)
     with pytest.raises(ValueError, match="page count differs"):
-        run_suite(_config(tmp_path))
+        run_suite(config)
 
 
 def test_run_suite_handles_pipeline_failure_and_comparison_failure(
@@ -288,15 +291,17 @@ def test_run_suite_handles_pipeline_failure_and_comparison_failure(
 ) -> None:
     case = make_case(tmp_path / "one")
     observations = _install_runner_mocks(monkeypatch, [case], evaluate_error=RuntimeError("failure"))
+    first_config = _config(tmp_path / "first")
     with pytest.raises(RuntimeError):
-        run_suite(_config(tmp_path / "first"))
+        run_suite(first_config)
     assert observations.suites[-1][1] == "ERROR"
     assert observations.suites[-1][2]["completed_attempts"] == 0
     assert observations.configs
 
     _install_runner_mocks(monkeypatch, [case], pipeline_pdf=make_pdf(), comparison_error=OSError("compare"))
+    second_config = _config(tmp_path / "second")
     with pytest.raises(OSError):
-        run_suite(_config(tmp_path / "second"))
+        run_suite(second_config)
 
 
 def test_git_version_helper_returns_trimmed_output(monkeypatch: pytest.MonkeyPatch) -> None:

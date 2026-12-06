@@ -87,80 +87,108 @@ def _append_comparison(
             1,
         )
         for index in range(count):
-            page = comparison.new_page(
-                width=COMPARISON_PAGE_WIDTH, height=COMPARISON_PAGE_HEIGHT
+            _append_comparison_page(
+                comparison, entry, model, source, translated, index, count
             )
-            page.draw_rect(page.rect, color=None, fill=(0.95, 0.96, 0.98))
-            _label(
-                page,
-                pymupdf.Rect(
-                    COMPARISON_MARGIN, 16, COMPARISON_PAGE_WIDTH - COMPARISON_MARGIN, 39
-                ),
-                f"{entry.case_name} | repetition {entry.iteration} | document page {index + 1} of {count}",
-                size=13,
-                bold=True,
-            )
-            status = "PASS" if entry.passed else "FAIL"
-            scores = f"{status} | Translation: {_score(entry.quality_score)} | PDF: {_score(entry.pdf_score)}"
-            _label(
-                page,
-                pymupdf.Rect(COMPARISON_MARGIN, 43, COMPARISON_PAGE_WIDTH / 2, 61),
-                model,
-                size=9,
-            )
-            _label(
-                page,
-                pymupdf.Rect(
-                    COMPARISON_PAGE_WIDTH / 2,
-                    43,
-                    COMPARISON_PAGE_WIDTH - COMPARISON_MARGIN,
-                    61,
-                ),
-                scores,
-                size=9,
-            )
-            width = (COMPARISON_PAGE_WIDTH - 2 * COMPARISON_MARGIN - COMPARISON_GAP) / 2
-            for column, (title, document) in enumerate(
-                (("Original", source), ("Translated", translated))
-            ):
-                left = COMPARISON_MARGIN + column * (width + COMPARISON_GAP)
-                _label(
-                    page,
-                    pymupdf.Rect(left, 65, left + width, 82),
-                    title,
-                    size=10,
-                    bold=True,
-                )
-                bounds = pymupdf.Rect(
-                    left,
-                    COMPARISON_CONTENT_TOP,
-                    left + width,
-                    COMPARISON_PAGE_HEIGHT - COMPARISON_CONTENT_BOTTOM_MARGIN,
-                )
-                page.draw_rect(
-                    bounds, color=(0.78, 0.81, 0.86), fill=(1, 1, 1), width=0.6
-                )
-                if document is None or index >= document.page_count:
-                    message = (
-                        "PDF not produced"
-                        if column == 1 and entry.translated_pdf is None
-                        else "Page unavailable"
-                    )
-                    _label(
-                        page,
-                        pymupdf.Rect(
-                            left + 24,
-                            bounds.y0 + bounds.height / 2 - 10,
-                            left + width - 24,
-                            bounds.y0 + bounds.height / 2 + 30,
-                        ),
-                        message,
-                        size=14,
-                    )
-                elif document[index].get_contents():
-                    page.show_pdf_page(
-                        bounds + (2, 2, -2, -2), document, index, keep_proportion=True
-                    )
+
+
+def _append_comparison_page(
+    comparison: pymupdf.Document,
+    entry: ComparisonEntry,
+    model: str,
+    source: pymupdf.Document | None,
+    translated: pymupdf.Document | None,
+    page_index: int,
+    page_count: int,
+) -> None:
+    page = comparison.new_page(
+        width=COMPARISON_PAGE_WIDTH, height=COMPARISON_PAGE_HEIGHT
+    )
+    page.draw_rect(page.rect, color=None, fill=(0.95, 0.96, 0.98))
+    _label(
+        page,
+        pymupdf.Rect(
+            COMPARISON_MARGIN, 16, COMPARISON_PAGE_WIDTH - COMPARISON_MARGIN, 39
+        ),
+        f"{entry.case_name} | repetition {entry.iteration} | document page {page_index + 1} of {page_count}",
+        size=13,
+        bold=True,
+    )
+    status = "PASS" if entry.passed else "FAIL"
+    scores = f"{status} | Translation: {_score(entry.quality_score)} | PDF: {_score(entry.pdf_score)}"
+    _label(
+        page,
+        pymupdf.Rect(COMPARISON_MARGIN, 43, COMPARISON_PAGE_WIDTH / 2, 61),
+        model,
+        size=9,
+    )
+    _label(
+        page,
+        pymupdf.Rect(
+            COMPARISON_PAGE_WIDTH / 2,
+            43,
+            COMPARISON_PAGE_WIDTH - COMPARISON_MARGIN,
+            61,
+        ),
+        scores,
+        size=9,
+    )
+    width = (COMPARISON_PAGE_WIDTH - 2 * COMPARISON_MARGIN - COMPARISON_GAP) / 2
+    _append_document_column(
+        page, entry, source, page_index, width, 0, "Original"
+    )
+    _append_document_column(
+        page, entry, translated, page_index, width, 1, "Translated"
+    )
+
+
+def _append_document_column(
+    page: pymupdf.Page,
+    entry: ComparisonEntry,
+    document: pymupdf.Document | None,
+    page_index: int,
+    width: float,
+    column: int,
+    title: str,
+) -> None:
+    left = COMPARISON_MARGIN + column * (width + COMPARISON_GAP)
+    _label(
+        page,
+        pymupdf.Rect(left, 65, left + width, 82),
+        title,
+        size=10,
+        bold=True,
+    )
+    bounds = pymupdf.Rect(
+        left,
+        COMPARISON_CONTENT_TOP,
+        left + width,
+        COMPARISON_PAGE_HEIGHT - COMPARISON_CONTENT_BOTTOM_MARGIN,
+    )
+    page.draw_rect(bounds, color=(0.78, 0.81, 0.86), fill=(1, 1, 1), width=0.6)
+    if document is None or page_index >= document.page_count:
+        message = _unavailable_page_message(entry, column)
+        _label(
+            page,
+            pymupdf.Rect(
+                left + 24,
+                bounds.y0 + bounds.height / 2 - 10,
+                left + width - 24,
+                bounds.y0 + bounds.height / 2 + 30,
+            ),
+            message,
+            size=14,
+        )
+    elif document[page_index].get_contents():
+        page.show_pdf_page(
+            bounds + (2, 2, -2, -2), document, page_index, keep_proportion=True
+        )
+
+
+def _unavailable_page_message(entry: ComparisonEntry, column: int) -> str:
+    if column == 1 and entry.translated_pdf is None:
+        return "PDF not produced"
+    return "Page unavailable"
 
 
 def _open_pdf(content: bytes | None) -> pymupdf.Document | None:

@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 
-import pymupdf
-from PIL import ImageFont
+from .font_metrics import FontMetrics
+from .pillow_font_metrics import PillowFontMetrics
 
 
 @dataclass(frozen=True)
 class ResolvedFont:
     resource_name: str
-    metrics: pymupdf.Font
-    pillow_metrics: ImageFont.FreeTypeFont | None = None
+    metrics: FontMetrics
+    pillow_metrics: PillowFontMetrics | None = None

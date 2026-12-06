@@ -1,5 +1,8 @@
 from types import SimpleNamespace
 
+from translate_pdf.translate.model.translation_request_context import (
+    TranslationRequestContext,
+)
 from translate_pdf.translate.utils.error_details import (
     _limit,
     _redact_source_text,
@@ -28,22 +31,25 @@ def test_translation_error_details_redact_document_text_and_bound_fields() -> No
 
     error = format_translation_request_error(
         ProviderError(),
-        page_number=2,
-        batch_number=1,
-        total_batches=3,
-        request_number=2,
-        split_path="L",
-        span_count=2,
-        estimated_input_tokens=100,
-        estimated_output_tokens=200,
-        elapsed_seconds=1.25,
-        provider_name="litellm",
-        model="model",
-        reason="failed",
-        source_texts=["confidential phrase", "tiny", ""],
+        TranslationRequestContext(
+            page_number=2,
+            batch_number=1,
+            total_batches=3,
+            request_number=2,
+            split_path="L",
+            span_count=2,
+            estimated_input_tokens=100,
+            estimated_output_tokens=200,
+            elapsed_seconds=1.25,
+            provider_name="litellm",
+            model="model",
+            reason="failed",
+            source_texts=("confidential phrase", "tiny", ""),
+        ),
     )
     message = str(error)
-    assert "page=2" in message and "batch=1/3" in message
+    assert "page=2" in message
+    assert "batch=1/3" in message
     assert "status_code=503" in message
     assert "provider_retries=3" in message
     assert "request_id=request" in message
@@ -78,19 +84,21 @@ def test_translation_error_details_cover_empty_and_punctuation_only_messages() -
         return str(
             format_translation_request_error(
                 RuntimeError(message),
-                page_number=1,
-                batch_number=1,
-                total_batches=1,
-                request_number=1,
-                split_path="",
-                span_count=0,
-                estimated_input_tokens=0,
-                estimated_output_tokens=0,
-                elapsed_seconds=0,
-                provider_name="provider",
-                model="model",
-                reason="failure",
-                source_texts=source_texts,
+                TranslationRequestContext(
+                    page_number=1,
+                    batch_number=1,
+                    total_batches=1,
+                    request_number=1,
+                    split_path="",
+                    span_count=0,
+                    estimated_input_tokens=0,
+                    estimated_output_tokens=0,
+                    elapsed_seconds=0,
+                    provider_name="provider",
+                    model="model",
+                    reason="failure",
+                    source_texts=tuple(source_texts),
+                ),
             )
         )
 

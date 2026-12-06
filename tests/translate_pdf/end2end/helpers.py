@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from typing import cast
 
 import pymupdf
 
@@ -31,7 +30,7 @@ def make_case(
     required_terms: tuple[str, ...] = (),
     synonyms: tuple[tuple[str, ...], ...] = (),
     source_language: OCRLanguage = OCRLanguage.ENGLISH,
-    style: str = "text",
+    style: SampleStyle = "text",
     artwork_sha256: str | None = None,
     pages: tuple[ReferencePage, ...] | None = None,
 ) -> BenchmarkCase:
@@ -44,7 +43,7 @@ def make_case(
         source_language,
         pages if pages is not None else (ReferencePage(source, translations, required_terms),),
         synonyms,
-        cast(SampleStyle, style),
+        style,
         artwork_sha256,
     )
 

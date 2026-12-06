@@ -160,7 +160,8 @@ def test_forced_ocr_callback_failure_is_reported_as_native_fallback(
 
     assert api.request["force_ocr"] is True
     assert result.text == "native text"
-    assert result.ocr_attempted and result.native_fallback
+    assert result.ocr_attempted
+    assert result.native_fallback
 
 
 def test_configured_ocr_checks_tesseract_and_uses_provider_adapter(
@@ -236,9 +237,10 @@ def test_layout_api_is_imported_once_and_cached(monkeypatch: pytest.MonkeyPatch)
 def test_orphan_page_is_rejected_before_layout_request() -> None:
     page = FakePage()
     page.parent = None
+    layout_api = FakeLayoutAPI()
     with pytest.raises(ValueError, match="orphan page"):
         PyMuPDF4LLMProvider._to_layout_json(
-            FakeLayoutAPI(),
+            layout_api,
             page,
             OCRLanguage.JAPANESE,
             300,

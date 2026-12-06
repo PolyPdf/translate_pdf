@@ -7,7 +7,7 @@ from .translation_provider import TranslationProvider
 class TranslationProviderFactory:
     @staticmethod
     def create(
-        provider_type: TranslationProviderType,
+        provider_type: TranslationProviderType | str,
         config: TranslationProviderConfig | None = None,
     ) -> TranslationProvider:
         provider_config = (

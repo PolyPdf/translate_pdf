@@ -10,7 +10,7 @@ def tokenize(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", text).casefold()
     # Keep accents, negation and numerical values. CJK uses character units.
     normalized = re.sub(r"([\u3040-\u30ff\u3400-\u9fff])", r" \1 ", normalized)
-    return re.findall(r"[^\W_]+(?:[.,][0-9]+)*", normalized)
+    return re.findall(r"[^\W_]+(?:[.,]\d+)*", normalized)
 
 
 def synonym_map(groups: tuple[tuple[str, ...], ...]) -> dict[str, int]:

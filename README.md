@@ -31,6 +31,40 @@ Edit `app-config.yml` to change the input, languages, models, or PDF appearance.
 
 Put database settings and provider credentials in `.env`.
 
+## End-to-end benchmarks
+
+The developer benchmark runs OCR, translation, and PDF rendering on sample documents with reference translations. Set `DEV_MODE=True` in `.env`, start PostgreSQL, and make sure the benchmark database schema is available. To run a specific sample, configure `end2end.cases` in `app-config.yml`. This example selects `digital-facts`; uncomment other cases to include them:
+
+```yaml
+end2end:
+  cases: [
+    digital-facts,
+    # scanned-notice,
+    # dialogue-synonyms,
+    # multipage-report,
+    # japanese-dialogue,
+    # scientific-essay,
+    # manga-vertical,
+    # manhwa-horizontal,
+    # vertical-japanese,
+    # scientific-response-study,
+    # scientific-cohort-study,
+  ]
+  # Alternative for one PDF: replace the cases list with these settings.
+  # cases: null
+  # file: manga-vertical.pdf
+```
+
+Use either `cases` or `file`, not both. Leave both unset or set to `null` to run the full manifest.
+
+Run the benchmark from the repository root:
+
+```shell
+uv run python -m translate_pdf.end2end
+```
+
+Results are written under `data/end2end` by default. See the [end-to-end guide](docs/docs/guides/end-to-end.md) for database setup, configuration, and result details.
+
 ## Install as an SDK
 
 From your application project's root, add the latest commit on `main` with uv:
