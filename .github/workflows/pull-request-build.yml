@@ -1,0 +1,37 @@
+name: Pull request build
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      - name: Install project and development dependencies
+        id: dependencies
+        run: uv sync --locked --group dev
+
+      - name: Check coverage
+        run: uv run --locked pytest --cov-fail-under=90
+
+      - name: Check Ruff
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: uv run --locked ruff check .
+
+      - name: Check mypy
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: uv run --locked mypy src
+
+      - name: Build wheel
+        run: uv build --wheel --out-dir dist
