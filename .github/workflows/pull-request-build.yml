@@ -22,6 +22,16 @@ jobs:
         id: dependencies
         run: uv sync --locked --group dev
 
+      - name: Check project version differs from main
+        run: |
+          git fetch --no-tags origin main
+          MAIN_VERSION="$(git show FETCH_HEAD:pyproject.toml | uv run --locked python -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')"
+          PR_VERSION="$(uv version --short)"
+          if [[ "$PR_VERSION" == "$MAIN_VERSION" ]]; then
+            echo "::error::Project version ${PR_VERSION} matches main. Bump project.version in pyproject.toml."
+            exit 1
+          fi
+
       - name: Check coverage
         run: uv run --locked pytest --cov-fail-under=90
 
