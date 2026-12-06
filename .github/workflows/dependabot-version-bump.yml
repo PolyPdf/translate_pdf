@@ -1,0 +1,106 @@
+name: Dependabot version bump
+
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+
+permissions:
+  contents: write
+
+jobs:
+  bump-version:
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Dependabot branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+
+      - name: Bump project version when it matches main
+        id: version
+        run: |
+          git fetch --no-tags origin main
+          MAIN_VERSION="$(git show FETCH_HEAD:pyproject.toml | python -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')"
+          CURRENT_VERSION="$(uv version --short)"
+
+          if [[ "$CURRENT_VERSION" != "$MAIN_VERSION" ]]; then
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          uv version --bump patch --frozen
+          NEW_VERSION="$(uv version --short)"
+          if [[ "$NEW_VERSION" == "$MAIN_VERSION" ]]; then
+            echo "::error::Project version still matches main after the patch bump."
+            exit 1
+          fi
+
+          python - "$CURRENT_VERSION" "$NEW_VERSION" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          import tomllib
+
+          old_version, new_version = sys.argv[1:]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          project_name = project["project"]["name"]
+          lock_path = Path("uv.lock")
+          lock_text = lock_path.read_text(encoding="utf-8")
+          lock_data = tomllib.loads(lock_text)
+          matches = [
+              package
+              for package in lock_data["package"]
+              if package["name"] == project_name and package["version"] == old_version
+          ]
+
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Expected one locked {project_name} package at {old_version}; found {len(matches)}."
+              )
+
+          sections = re.split(r"(?m)(?=^\[\[package\]\]$)", lock_text)
+          updated_sections = 0
+          for index, section in enumerate(sections):
+              if not section.startswith("[[package]]"):
+                  continue
+              package = tomllib.loads(section)["package"][0]
+              if package["name"] != project_name or package["version"] != old_version:
+                  continue
+              sections[index], replacements = re.subn(
+                  rf'(?m)^(version = )"{re.escape(old_version)}"$',
+                  rf'\g<1>"{new_version}"',
+                  section,
+                  count=1,
+              )
+              if replacements != 1:
+                  raise SystemExit("Could not update the project version in uv.lock.")
+              updated_sections += 1
+
+          if updated_sections != 1:
+              raise SystemExit(f"Expected to update one uv.lock package; updated {updated_sections}.")
+
+          lock_path.write_text("".join(sections), encoding="utf-8")
+          PY
+
+          echo "bumped=true" >> "$GITHUB_OUTPUT"
+
+      - name: Commit version bump
+        if: steps.version.outputs.bumped == 'true'
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml uv.lock
+          git commit -m "chore: bump version for Dependabot PR"
+          git push origin "HEAD:${PR_HEAD_REF}"

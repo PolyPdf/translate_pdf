@@ -1,17 +1,18 @@
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from time import sleep
 
 import psycopg2
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from psycopg2.extensions import connection as PgConnection
 
 from .model.constant import (
     DATABASE_CONNECTION_MAX_RETRIES,
     DATABASE_CONNECTION_RETRY_DELAY_SECONDS,
+    PROJECT_ROOT,
 )
 
 logger = logging.getLogger(__name__)
@@ -27,14 +28,18 @@ class DatabaseConfig:
 
     @classmethod
     def from_env(cls) -> DatabaseConfig:
-        load_dotenv()
-        return cls(
-            host=os.getenv("DB_HOST", "localhost"),
-            port=_read_port(),
-            database=_required_env("POSTGRES_DB"),
-            user=_required_env("APP_USER"),
-            password=_required_env("APP_PASSWORD"),
+        file_values = dotenv_values(PROJECT_ROOT / ".env")
+        settings = os.environ | {
+            name: value for name, value in file_values.items() if value is not None
+        }
+        config = cls(
+            host=settings.get("DB_HOST", "localhost"),
+            port=_read_port(settings),
+            database=_required_env("POSTGRES_DB", settings),
+            user=_required_env("APP_USER", settings),
+            password=_required_env("APP_PASSWORD", settings),
         )
+        return config
 
     def connect(self) -> PgConnection:
         return psycopg2.connect(
@@ -78,15 +83,15 @@ def open_connection() -> Iterator[PgConnection]:
         connection.close()
 
 
-def _required_env(name: str) -> str:
-    value = os.getenv(name)
+def _required_env(name: str, settings: Mapping[str, str] = os.environ) -> str:
+    value = settings.get(name)
     if value is None or value == "":
         raise RuntimeError(f"{name} is required")
     return value
 
 
-def _read_port() -> int:
-    value = os.getenv("DB_PORT")
+def _read_port(settings: Mapping[str, str] = os.environ) -> int:
+    value = settings.get("DB_PORT")
     if value is None or value == "":
         return 5432
 

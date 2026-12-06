@@ -30,16 +30,51 @@ def _placement(box: BoundingBox | None = None, *, ids: tuple[int, ...] = (0,)) -
 
 def test_font_coverage_and_layout_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakePdfFont:
-        def has_glyph(self, codepoint: int) -> bool:
-            return codepoint != ord("z")
+        def __init__(self, glyphs: set[int]) -> None:
+            self.glyphs = glyphs
 
-    font = FontAsset("fake", "regular", Path("missing.ttf"), metrics=object())
-    monkeypatch.setattr(FontAsset, "pdf_font", property(lambda self: FakePdfFont()))
-    coverage = font_coverage.build_font_coverage((font,), {1: "abc", 2: "   "})
-    assert coverage == {1: (0,), 2: (0,)}
+        def has_glyph(self, codepoint: int) -> bool:
+            return codepoint in self.glyphs
+
+    latin = FontAsset(
+        "latin", "regular", Path("latin.ttf"), metrics=FakePdfFont({ord("a")})
+    )
+    kana = FontAsset(
+        "kana", "regular", Path("kana.ttf"), metrics=FakePdfFont({ord("あ")})
+    )
+    fonts = (latin, kana)
+    monkeypatch.setattr(FontAsset, "pdf_font", property(lambda self: self.metrics))
+    controls = "\u200d\u034f\ufe0f\U000e0100"
+    coverage = font_coverage.build_font_coverage(
+        fonts,
+        {1: "aあ", 2: "   ", 3: "z", 4: f"a{controls}", 5: "a", 6: "あ"},
+    )
+    assert coverage == {
+        1: (0, 1),
+        2: (0, 1),
+        3: (0, 1),
+        4: (0, 1),
+        5: (0, 1),
+        6: (1, 0),
+    }
+    assert font_coverage.missing_glyph_codepoints(fonts, f"aあz{controls}") == (
+        ord("z"),
+    )
+    assert font_coverage.replace_unsupported_glyphs(fonts, f"aあz{controls}") == (
+        f"aあ?{controls}",
+        (ord("z"),),
+    )
+    assert font_coverage.replace_unsupported_glyphs(fonts, f"aあ{controls}") == (
+        f"aあ{controls}",
+        (),
+    )
+    assert font_coverage.missing_glyph_codepoints((), "a") == (ord("a"),)
+    assert font_coverage.replace_unsupported_glyphs((), "a") == ("?", (ord("a"),))
+    with pytest.raises(ValueError, match="available font"):
+        font_coverage.build_font_coverage((), {1: "a"})
+    assert font_coverage.build_font_coverage((), {}) == {}
+
     placements = [_placement(ids=(1, 2))]
-    with pytest.raises(ValueError, match="span IDs: 3"):
-        font_coverage.build_font_coverage((font,), {3: "z"})
     with pytest.raises(ValueError, match="fontIndex"):
         font_coverage.validate_layout_font_coverage(placements, {1: (0,), 2: ()})
     font_coverage.validate_layout_font_coverage([_placement()], {0: (0,)})

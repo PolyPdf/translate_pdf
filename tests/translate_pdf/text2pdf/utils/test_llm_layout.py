@@ -78,6 +78,18 @@ def test_layout_request_payload_schema_and_success(
     page = document.new_page(width=100, height=50)
     ocr_page, translated_page = _pages()
     font = _font()
+    japanese_path = (
+        Path(__file__).resolve().parents[4]
+        / "fonts"
+        / "Noto Sans JP"
+        / "NotoSansJP-Variable.ttf"
+    )
+    japanese_font = FontAsset(
+        "Noto Sans JP",
+        "Regular",
+        japanese_path,
+        ImageFont.truetype(japanese_path, size=20),
+    )
     image_calls: list[tuple[object, ...]] = []
     complete_calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(
@@ -98,7 +110,7 @@ def test_layout_request_payload_schema_and_success(
         page,
         ocr_page,
         translated_page,
-        (font,),
+        (font, japanese_font),
         Text2PdfConfig(box_padding_rem=0.2),
         DocumentType.MANGA,
         LlmConfig("layout/model"),
@@ -111,7 +123,7 @@ def test_layout_request_payload_schema_and_success(
     assert complete_calls[0][3]["disable_thinking"] is True
     request = complete_calls[0][1][1]["content"][0]["text"]
     assert '"translated_text":"hola"' in request
-    assert '"fontIndices":[0]' in request
+    assert '"fontIndices":[0,1]' in request
     assert LAYOUT_COORDINATE_SCALE == 1000
     document.close()
 
