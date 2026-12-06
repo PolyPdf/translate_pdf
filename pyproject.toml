@@ -26,7 +26,7 @@ test = "translate_pdf.test_runner:run_tests"
 test-cov = "translate_pdf.test_runner:run_tests_with_coverage"
 
 [build-system]
-requires = ["uv_build>=0.12.3,<0.13.0"]
+requires = ["uv_build>=0.12.3,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend.data]
