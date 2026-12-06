@@ -1,4 +1,5 @@
 from math import ceil, floor, sqrt
+from typing import cast
 
 import cv2
 import numpy as np
@@ -122,7 +123,11 @@ def _interior(
         tuple(max(0, c - ENCLOSURE_COLOR_TOLERANCE) for c in rgb),
         tuple(min(255, c + ENCLOSURE_COLOR_TOLERANCE) for c in rgb),
     )
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask, connectivity=4, ltype=cv2.CV_32S
+    )
+    # CV_32S is int32; OpenCV's stubs allow floating-point labels too.
+    labels = cast(NDArray[np.int32], labels)
     owner = 0
     for r in regions:
         if (
