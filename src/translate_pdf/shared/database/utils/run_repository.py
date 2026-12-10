@@ -10,7 +10,7 @@ from ...write_run_metadata.model.run_metadata import StepRun
 
 def create_processing_run(
     document_id: int,
-    run_path: Path,
+    run_path: Path | None,
     app_config: dict[str, object] | None = None,
 ) -> int:
     with open_connection() as connection, connection.cursor() as cursor:
@@ -22,7 +22,7 @@ def create_processing_run(
             """,
             (
                 document_id,
-                run_path.resolve().as_posix(),
+                run_path.resolve().as_posix() if run_path is not None else None,
                 json.dumps(app_config or {}, ensure_ascii=False),
             ),
         )
@@ -41,6 +41,8 @@ def get_processing_run_path(run_id: int) -> Path:
         row = cursor.fetchone()
         if row is None:
             raise ValueError(f"Processing run is not registered: {run_id}")
+        if row[0] is None:
+            raise ValueError(f"Processing run path is not available: {run_id}")
         return Path(str(row[0]))
 
 
@@ -70,6 +72,8 @@ def get_processing_run_document_path(run_id: int) -> Path:
         row = cursor.fetchone()
         if row is None:
             raise ValueError(f"Processing run document is not registered: {run_id}")
+        if row[0] is None:
+            raise ValueError(f"Processing run source path is not available: {run_id}")
         return Path(str(row[0]))
 
 

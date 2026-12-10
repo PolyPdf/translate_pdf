@@ -23,15 +23,13 @@ from translate_pdf.end2end.utils.scientific_papers import (
 from .helpers import make_case
 
 
-def test_dev_mode_reads_only_project_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    env_file = tmp_path / ".env"
-    monkeypatch.setattr(dev_mode, "DEV_ENV_PATH", env_file)
-    monkeypatch.setenv("DEV_MODE", "True")
+def test_dev_mode_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEV_MODE", raising=False)
     with pytest.raises(dev_mode.End2EndSetupError):
         dev_mode.require_dev_mode()
-    env_file.write_text("DEV_MODE=false\nDEV_MODE=TrUe # enabled\n", encoding="utf-8")
+    monkeypatch.setenv("DEV_MODE", "TrUe")
     dev_mode.require_dev_mode()
-    env_file.write_text("DEV_MODE=1\n", encoding="utf-8")
+    monkeypatch.setenv("DEV_MODE", "1")
     with pytest.raises(dev_mode.End2EndSetupError):
         dev_mode.require_dev_mode()
 

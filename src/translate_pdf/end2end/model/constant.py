@@ -1,6 +1,4 @@
-from ...shared.config.model.constant import PROJECT_ROOT
 
-DEV_ENV_PATH = PROJECT_ROOT / ".env"
 SCORER_VERSION = "word-error-synonyms-v1"
 COMPARISON_PAGE_WIDTH = 1190.55
 COMPARISON_PAGE_HEIGHT = 841.89

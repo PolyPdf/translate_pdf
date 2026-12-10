@@ -63,5 +63,5 @@ def write_step_reports(
         token_usage=step["tokenUsage"],
         result=serialize_ocr_metadata(step_metadata),
     )
-    write_run_metadata(run_id)
+    write_run_metadata(run_id, run_path=output_file.parent)
     return step_metadata

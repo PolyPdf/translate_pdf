@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Sequence
+from pathlib import Path
 from time import perf_counter
 from typing import NoReturn
 
@@ -530,6 +531,7 @@ def run_translate_step(
     max_output_tokens: int | None = None,
     no_cache: bool = False,
     write_artifacts: bool = True,
+    run_path: Path | None = None,
 ) -> TranslationMetadata:
     with track_token_usage() as token_usage:
         return _run_translate_step(
@@ -543,6 +545,7 @@ def run_translate_step(
             max_output_tokens=max_output_tokens,
             no_cache=no_cache,
             write_artifacts=write_artifacts,
+            run_path=run_path,
             token_usage=token_usage,
         )
 
@@ -559,6 +562,7 @@ def _run_translate_step(
     max_output_tokens: int | None = None,
     no_cache: bool = False,
     write_artifacts: bool,
+    run_path: Path | None,
     token_usage: TokenUsageCollector,
 ) -> TranslationMetadata:
     translation_provider = provider or TranslationProviderFactory.create(
@@ -580,8 +584,8 @@ def _run_translate_step(
             "The context window must leave room for input and output tokens"
         )
     started_at = perf_counter()
-    run_path = get_processing_run_path(run_id)
-    output_file = get_translation_path(run_path)
+    active_run_path = run_path or get_processing_run_path(run_id)
+    output_file = get_translation_path(active_run_path)
     ocr_step = deserialize_ocr_metadata(
         get_processing_run_step_result(run_id, OCR2PDF_FEATURE_NAME),
         run_id,

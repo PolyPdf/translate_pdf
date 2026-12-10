@@ -7,9 +7,6 @@
 - Never modify quality configurations, exclusions, or rule severity to circumvent violations.
 - Fix the root cause instead of masking errors or weakening type safety.
 
-## Docs
-- If there is a change on `app-config.example.yml` we should update in `docs/` the related documents to the provided change
-
 ## Database SQL
 
 - Keep database bootstrap scripts organized by purpose:
@@ -66,7 +63,8 @@
 - Tests should only be created when asked, never write a test for a new file or existing file unless we specified that
   we wanted to create a test
 - Tests should mimic the original code scaffolding
-- `docs/` will not be tested
+- To verify test coverage use `uv run test-cov`
+- Test should reach 100% coverage
 
 ## Required Checks
 
