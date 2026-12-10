@@ -1,3 +1,5 @@
+"""Typed OCR settings accepted by the SDK and standalone adapter."""
+
 from dataclasses import dataclass, field
 
 from .constant import DEFAULT_OCR_WORKERS
@@ -8,6 +10,18 @@ from .ocr_language import OCRLanguage
 
 @dataclass(frozen=True)
 class OCRConfig:
+    """OCR behavior and processing limits supplied to the SDK.
+
+    Attributes:
+        ocr_language: Expected language of text on source pages.
+        ocr_dpi: Rasterization resolution used by OCR providers.
+        max_workers: Maximum concurrent OCR workers in the host process.
+        llm_ocr: Vision model settings for the LLM OCR provider.
+        minimum_extracted_text_length: Minimum native text before OCR is chosen.
+        minimum_drawing_count_for_ocr: Drawing threshold that forces OCR.
+        minimum_image_coverage_for_ocr: Image area fraction that forces OCR.
+    """
+
     ocr_language: OCRLanguage = OCRLanguage.JAPANESE
     ocr_dpi: OCRDpi = OCRDpi.MEDIUM
     max_workers: int = DEFAULT_OCR_WORKERS
@@ -22,6 +36,7 @@ class OCRConfig:
     minimum_image_coverage_for_ocr: float = 0.5
 
     def __post_init__(self) -> None:
+        """Validate OCR provider settings and processing thresholds."""
         if not isinstance(self.ocr_language, OCRLanguage):
             raise TypeError("ocr_language must be an OCRLanguage member")
         if not isinstance(self.ocr_dpi, OCRDpi):

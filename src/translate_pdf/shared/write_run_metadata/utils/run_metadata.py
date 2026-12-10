@@ -12,9 +12,9 @@ from ..model.constant import RUN_FILE_NAME
 from ..model.run_metadata import RunMetadata, StepRun
 
 
-def write_run_metadata(run_id: int) -> Path:
-    run_path = get_processing_run_path(run_id)
-    json_path = run_path / RUN_FILE_NAME
+def write_run_metadata(run_id: int, *, run_path: Path | None = None) -> Path:
+    active_run_path = run_path or get_processing_run_path(run_id)
+    json_path = active_run_path / RUN_FILE_NAME
     steps: list[StepRun] = get_processing_run_steps(run_id)
     error_list = [error for step in steps for error in step["errorList"]]
     artifacts = list(
@@ -24,7 +24,7 @@ def write_run_metadata(run_id: int) -> Path:
     status = "OK" if success else "ERROR"
     app_config = get_processing_run_app_config(run_id)
     _write_run_file(
-        run_path,
+        active_run_path,
         app_config,
         steps,
         success=success,

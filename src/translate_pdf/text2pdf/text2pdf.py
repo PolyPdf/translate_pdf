@@ -39,6 +39,8 @@ def run_text2pdf_step(
     layout_cache_enabled: bool = True,
     on_rendered_pdf: Callable[[RenderedPdf], None] | None = None,
     write_artifacts: bool = True,
+    run_path: Path | None = None,
+    source_pdf_path: Path | None = None,
 ) -> Path:
     if translation_config is None:
         translation_config = TranslationProviderConfig()
@@ -52,10 +54,10 @@ def run_text2pdf_step(
         else resolve_font_llm_config(config, translation_config)
     )
     try:
-        run_path = get_processing_run_path(run_id)
-        output_file = run_path / f"{run_path.name}{TEXT2PDF_FILE_SUFFIX}"
+        active_run_path = run_path or get_processing_run_path(run_id)
+        output_file = active_run_path / f"{active_run_path.name}{TEXT2PDF_FILE_SUFFIX}"
         phase = "load source document"
-        source_pdf = get_processing_run_document_path(run_id)
+        source_pdf = source_pdf_path or get_processing_run_document_path(run_id)
         phase = "load OCR metadata"
         ocr_metadata = deserialize_ocr_metadata(
             get_processing_run_step_result(run_id, OCR2PDF_FEATURE_NAME),
@@ -93,7 +95,11 @@ def run_text2pdf_step(
                 "document_type": document_type.value,
                 "config": public_settings(config),
                 "page_count": rendered.page_count,
-                "output_file": output_file.as_posix(),
+                **(
+                    {"output_file": output_file.as_posix()}
+                    if write_artifacts
+                    else {}
+                ),
             },
             token_usage=token_usage.snapshot(),
             write_artifacts=write_artifacts,

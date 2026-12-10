@@ -170,11 +170,11 @@ def test_step_report_helpers_persist_runs_and_write_optional_artifacts(
     save_calls: list[tuple[object, ...]] = []
     run_calls: list[int] = []
     monkeypatch.setattr("translate_pdf.ocr2pdf.utils.step_report.save_processing_run_step", lambda *args, **kwargs: save_calls.append(args))
-    monkeypatch.setattr("translate_pdf.ocr2pdf.utils.step_report.write_run_metadata", lambda run_id: run_calls.append(run_id) or tmp_path / "run.json")
+    monkeypatch.setattr("translate_pdf.ocr2pdf.utils.step_report.write_run_metadata", lambda run_id, **kwargs: run_calls.append(run_id) or tmp_path / "run.json")
     monkeypatch.setattr("translate_pdf.text2pdf.utils.step_report.save_processing_run_step", lambda *args, **kwargs: save_calls.append(args))
-    monkeypatch.setattr("translate_pdf.text2pdf.utils.step_report.write_run_metadata", lambda run_id: run_calls.append(run_id) or tmp_path / "run.json")
+    monkeypatch.setattr("translate_pdf.text2pdf.utils.step_report.write_run_metadata", lambda run_id, **kwargs: run_calls.append(run_id) or tmp_path / "run.json")
     monkeypatch.setattr("translate_pdf.translate.utils.step_report.save_processing_run_step", lambda *args, **kwargs: save_calls.append(args))
-    monkeypatch.setattr("translate_pdf.translate.utils.step_report.write_run_metadata", lambda run_id: run_calls.append(run_id) or tmp_path / "run.json")
+    monkeypatch.setattr("translate_pdf.translate.utils.step_report.write_run_metadata", lambda run_id, **kwargs: run_calls.append(run_id) or tmp_path / "run.json")
 
     input_file = tmp_path / "source.pdf"
     input_file.write_bytes(b"source")
@@ -209,4 +209,4 @@ def test_step_report_helpers_persist_runs_and_write_optional_artifacts(
         token_usage=empty_token_usage(), write_artifacts=True,
     )
     assert len(save_calls) == 7
-    assert len(run_calls) == 7
+    assert len(run_calls) == 6

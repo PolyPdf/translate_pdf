@@ -47,7 +47,7 @@ def test_final_pdf_cache_key_settings_and_public_projection(
     settings = final_pdf_cache.build_final_pdf_cache_settings(source_pdf, config)
     assert settings["source"] == hashlib.sha256(source_pdf.read_bytes()).hexdigest()
     assert settings["fonts"] == [
-        {"path": font_file.resolve().as_posix(), "sha256": hashlib.sha256(font_file.read_bytes()).hexdigest()}
+        {"name": font_file.name, "sha256": hashlib.sha256(font_file.read_bytes()).hexdigest()}
     ]
     assert final_pdf_cache.build_final_pdf_cache_key(source_pdf, config)
     missing_font_config = AppConfig(
@@ -72,6 +72,9 @@ def test_final_pdf_cache_key_settings_and_public_projection(
     assert "api_key" not in final_pdf_cache.public_settings(config.translation)
     with pytest.raises(TypeError):
         final_pdf_cache.public_settings(object())
+    monkeypatch.setattr(final_pdf_cache, "public_settings", lambda value: [])
+    with pytest.raises(TypeError, match="must be a mapping"):
+        final_pdf_cache.build_final_pdf_cache_settings(source_pdf, config)
 
 
 def test_database_backed_final_pdf_cache_hit_miss_and_validation(
@@ -110,6 +113,8 @@ def test_database_backed_final_pdf_cache_hit_miss_and_validation(
     for rendered in (RenderedPdf(b"bad", 1), RenderedPdf(b"%PDF-empty", 0)):
         with pytest.raises(ValueError):
             final_pdf_cache.store_final_pdf(tmp_path, "key", 5, rendered, {})
+    with pytest.raises(ValueError, match="completed PDF"):
+        final_pdf_cache.export_final_pdf(tmp_path, "key", RenderedPdf(b"bad", 1))
 
     actual_path = real_write_cached_pdf(tmp_path, "actual", b"%PDF-export")
     assert actual_path.is_file()

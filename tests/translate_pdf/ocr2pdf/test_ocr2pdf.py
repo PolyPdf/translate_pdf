@@ -209,3 +209,42 @@ def test_invalid_cached_document_is_replaced_and_missing_registration_fails(
         )
 
     assert calls["stored"] == [input_file]
+
+
+def test_unpersisted_source_reuses_existing_document_page_count(
+    tmp_path: Path,
+) -> None:
+    input_file = tmp_path / "source.pdf"
+
+    result = ocr2pdf._resolve_source_file(
+        input_file,
+        tmp_path / "out",
+        b"digest",
+        _document(tmp_path / "cached.pdf", page_count=9),
+        FakeProvider(None),
+        False,
+    )
+
+    assert result == (input_file, 9)
+
+
+def test_unpersisted_source_without_document_counts_pages(tmp_path: Path) -> None:
+    input_file = tmp_path / "source.pdf"
+
+    result = ocr2pdf._resolve_source_file(
+        input_file,
+        tmp_path / "out",
+        b"digest",
+        None,
+        FakeProvider(5),
+        False,
+    )
+
+    assert result == (input_file, 5)
+
+
+def test_cached_document_without_file_path_is_not_reused(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    document = Document(7, "original.pdf", None, b"digest", 4, now, now)
+
+    assert ocr2pdf._stored_file_path(document, b"digest") is None

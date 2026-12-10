@@ -68,4 +68,4 @@ def write_translation_step_report(
         token_usage=step["tokenUsage"],
         result=serialize_translation_metadata(result) if result is not None else None,
     )
-    write_run_metadata(run_id)
+    write_run_metadata(run_id, run_path=output_file.parent)

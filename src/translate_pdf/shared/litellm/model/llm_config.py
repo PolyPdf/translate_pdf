@@ -1,17 +1,35 @@
+"""Typed model configuration accepted by SDK processing settings."""
+
 from dataclasses import dataclass, field
 
 from .constant import DEFAULT_DEEPSEEK_API_BASE, DEFAULT_OLLAMA_API_BASE
+from .llm_model import LlmModel
+
+type LlmModelId = LlmModel | str
 
 
 @dataclass(frozen=True)
 class LlmConfig:
-    model: str
+    """Typed settings for one LiteLLM provider model.
+
+    Attributes:
+        model: A suggested ``LlmModel`` or a custom LiteLLM model ID string.
+        api_base: Optional provider-compatible endpoint URL.
+        context_window_tokens: Optional model input context limit.
+        max_output_tokens: Optional model output limit.
+        api_key: Optional provider credential, excluded from repr and metadata.
+    """
+
+    model: LlmModelId
     api_base: str | None = None
     context_window_tokens: int | None = None
     max_output_tokens: int | None = None
     api_key: str | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        """Normalize enum model choices and validate all configured values."""
+        if isinstance(self.model, LlmModel):
+            object.__setattr__(self, "model", self.model.value)
         _validate_required_text("model", self.model)
         if self.api_base is not None:
             _validate_required_text("api_base", self.api_base)
@@ -27,6 +45,7 @@ class LlmConfig:
 
     @property
     def resolved_api_base(self) -> str | None:
+        """Return the configured endpoint or the built-in provider default."""
         if self.api_base is not None:
             return self.api_base
         if self.model.startswith(("ollama/", "ollama_chat/")):
@@ -37,7 +56,7 @@ class LlmConfig:
 
     @property
     def public_settings(self) -> dict[str, object]:
-        """Settings safe for cache identities and metadata; credentials are excluded."""
+        """Return cache-safe settings without provider credentials."""
         return {
             "model": self.model,
             "api_base": self.resolved_api_base,
@@ -47,11 +66,13 @@ class LlmConfig:
 
 
 def _validate_required_text(setting_name: str, value: str) -> None:
+    """Require a non-empty string configuration value."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{setting_name} must be a non-empty string")
 
 
 def _validate_token_limit(setting_name: str, value: int | None) -> None:
+    """Require an optional token limit to be a positive integer."""
     if value is not None and (
         isinstance(value, bool) or not isinstance(value, int) or value < 1
     ):
@@ -62,6 +83,7 @@ def _validate_context_window(
     context_window_tokens: int | None,
     max_output_tokens: int | None,
 ) -> None:
+    """Ensure the output limit leaves room inside the context window."""
     if (
         context_window_tokens is not None
         and max_output_tokens is not None

@@ -97,6 +97,12 @@ def test_database_config_and_connection_retry(monkeypatch: pytest.MonkeyPatch) -
         "dbname": "db",
         "user": "user",
         "password": "password",
+        "sslmode": None,
+        "sslrootcert": None,
+        "sslcert": None,
+        "sslkey": None,
+        "connect_timeout": 10,
+        "application_name": None,
     }
     for name in ("POSTGRES_DB", "APP_USER", "APP_PASSWORD"):
         monkeypatch.delenv(name)
@@ -174,9 +180,14 @@ def test_run_repository_success_missing_and_step_rows(monkeypatch: pytest.Monkey
     cursor.one = None
     with pytest.raises(ValueError):
         run_repository.get_processing_run_path(7)
+    cursor.one = (None,)
+    with pytest.raises(ValueError, match="path is not available"):
+        run_repository.get_processing_run_path(7)
     cursor.one = ({"model": "m"},)
     assert run_repository.get_processing_run_app_config(7) == {"model": "m"}
     cursor.one = (None,)
+    with pytest.raises(ValueError, match="source path is not available"):
+        run_repository.get_processing_run_document_path(7)
     with pytest.raises(ValueError):
         run_repository.get_processing_run_app_config(7)
     cursor.one = ("doc.pdf",)

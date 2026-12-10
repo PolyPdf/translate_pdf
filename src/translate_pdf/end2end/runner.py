@@ -11,6 +11,7 @@ from time import perf_counter
 import pymupdf
 
 from translate_pdf.shared.config.model.app_config import AppConfig
+from translate_pdf.shared.config.model.constant import PROJECT_ROOT
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.shared.pdf.utils.validation import validate_pdf
@@ -18,7 +19,7 @@ from translate_pdf.text2pdf.utils.final_pdf_cache import public_settings
 
 from .model.attempt_result import AttemptResult
 from .model.benchmark_case import BenchmarkCase
-from .model.constant import JUDGE_PROMPT_VERSION, PROJECT_ROOT, SCORER_VERSION
+from .model.constant import JUDGE_PROMPT_VERSION, SCORER_VERSION
 from .model.end2end_config import End2EndConfig
 from .utils.comparison_pdf import render_comparison_pdf
 from .utils.corpus import load_cases, select_cases

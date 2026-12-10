@@ -1,4 +1,3 @@
-import litellm
 import pytest
 
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
@@ -22,12 +21,15 @@ def test_schema_instruction_decides_when_to_attach_schema(monkeypatch: pytest.Mo
 def test_complete_configures_provider_options_and_records_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(litellm.ModelResponse, "usage", None, raising=False)
-    response = litellm.ModelResponse(choices=[])
+    class FakeModelResponse:
+        usage = None
+
+    monkeypatch.setattr(completion.litellm, "ModelResponse", FakeModelResponse)
+    response = FakeModelResponse()
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(completion.litellm, "supports_response_schema", lambda model: False)
 
-    def respond(**kwargs: object) -> litellm.ModelResponse:
+    def respond(**kwargs: object) -> FakeModelResponse:
         calls.append(kwargs)
         return response
 

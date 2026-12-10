@@ -19,7 +19,11 @@ def write_text2pdf_step_report(
     token_usage: TokenUsage,
     write_artifacts: bool = True,
 ) -> None:
-    artifacts = [output_file.as_posix()] if success and output_file is not None else []
+    artifacts = (
+        [output_file.as_posix()]
+        if write_artifacts and success and output_file is not None
+        else []
+    )
     step_path = (
         output_file.parent / ARTIFACTS_DIRECTORY / TEXT2PDF_FEATURE_NAME
         / TEXT2PDF_STEP_FILE_NAME
@@ -56,4 +60,5 @@ def write_text2pdf_step_report(
         token_usage=token_usage,
         result=result,
     )
-    write_run_metadata(run_id)
+    if output_file is not None:
+        write_run_metadata(run_id, run_path=output_file.parent)

@@ -2,7 +2,6 @@ from types import FunctionType
 
 import pytest
 
-from translate_pdf.shared.config.utils.app_config import _read_nonempty_string
 from translate_pdf.text2pdf.model.page_layout_validation_error import (
     PageLayoutValidationError,
 )
@@ -44,15 +43,8 @@ def test_error_description_selects_safe_reason_sources() -> None:
     )
     assert safe_layout.reason == "controlled layout error"
 
-    try:
-        _read_nonempty_string(" ", "config.name")
-    except ValueError as error:
-        config_error = error
-    else:
-        raise AssertionError("expected config validation error")
-    described = describe_text2pdf_error(config_error, phase="config")
-    assert described.reason == "config.name must be a non-empty string"
-    assert described.stack
+    described = describe_text2pdf_error(ValueError("invalid configuration"), phase="config")
+    assert described.reason == "Unexpected failure; use the recorded stack to locate the failing operation"
 
     os_error = describe_text2pdf_error(OSError(13, "sensitive path"), phase="read")
     assert "errno: 13" in os_error.reason

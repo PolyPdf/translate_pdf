@@ -6,7 +6,7 @@ from datetime import datetime
 class Document:
     id: int
     file_name: str
-    file_path: str
+    file_path: str | None
     file_sha256: bytes
     total_pages: int
     created_at: datetime

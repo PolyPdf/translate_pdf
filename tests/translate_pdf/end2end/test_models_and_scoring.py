@@ -1,6 +1,5 @@
 import pytest
 
-from translate_pdf.end2end.model.constant import PROJECT_ROOT
 from translate_pdf.end2end.model.end2end_config import End2EndConfig
 from translate_pdf.end2end.model.word_score import WordScore
 from translate_pdf.end2end.utils.scoring import (
@@ -10,6 +9,7 @@ from translate_pdf.end2end.utils.scoring import (
     synonym_map,
     tokenize,
 )
+from translate_pdf.shared.config.model.constant import PROJECT_ROOT
 from translate_pdf.shared.config.model.end2end_config import (
     _validate_final_language,
     _validate_repetitions,

@@ -71,7 +71,7 @@ def hash_ocr_configuration(provider_name: str, ocr_config: OCRConfig) -> bytes:
 
 
 def get_or_create_document(
-    file_path: Path,
+    file_path: Path | None,
     file_name: str,
     file_sha256: bytes,
     total_pages: int,
@@ -90,7 +90,7 @@ def get_or_create_document(
             """,
             (
                 file_name,
-                file_path.resolve().as_posix(),
+                file_path.resolve().as_posix() if file_path is not None else None,
                 file_sha256,
                 total_pages,
             ),
@@ -276,7 +276,7 @@ def _document_from_row(row: object) -> Document:
     return Document(
         id=_as_int(values[0]),
         file_name=str(values[1]),
-        file_path=str(values[2]),
+        file_path=str(values[2]) if values[2] is not None else None,
         file_sha256=_as_bytes(values[3]),
         total_pages=_as_int(values[4]),
         created_at=cast(datetime, values[5]),
