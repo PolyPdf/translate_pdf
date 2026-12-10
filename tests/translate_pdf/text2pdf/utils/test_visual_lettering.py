@@ -223,6 +223,146 @@ def test_rotation_is_removed_before_layout_and_used_for_fit_bounds(
     document.close()
 
 
+def test_font_fallback_chain_keeps_preferred_fonts_first() -> None:
+    primary = _font()
+    montserrat_path = (
+        Path(__file__).resolve().parents[4]
+        / "fonts"
+        / "Montserrat"
+        / "Montserrat-Variable.ttf"
+    )
+    fallback = FontAsset(
+        "Montserrat", "Regular", montserrat_path, ImageFont.truetype(montserrat_path, 20)
+    )
+
+    assert visual_lettering._font_fallback_chain((primary, fallback), (fallback,)) == (
+        fallback,
+        primary,
+    )
+    assert visual_lettering._font_fallback_chain((primary, fallback), (primary,)) == (
+        primary,
+        fallback,
+    )
+    assert visual_lettering._font_fallback_chain((primary,), ()) == (primary,)
+
+
+def test_vertical_lettering_checks_glyph_fallbacks_with_space_separator() -> None:
+    _, translated = _pages("one", "two")
+    placement = replace(_placement(), span_ids=(0, 1))
+    fit = _fit(placement, Text2PdfConfig())
+
+    assert visual_lettering._font_glyph_fallbacks(
+        [fit], translated, (_font(),), 1, "native_vertical_columns"
+    ) == []
+
+
+def test_visual_page_records_unavailable_glyph_fallback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=100)
+    ocr_page, translated = _pages("one")
+    unsupported_text = "translated \U0010ffff"
+    translated_span = TranslatedTextMetadata(
+        TextTranslationMetadata("one", unsupported_text),
+        None,
+        "10px",
+        translated.text[0].bounding_box,
+    )
+    translated_page = TranslatedPageMetadata(1, [translated_span])
+    placement = _placement()
+    fit = _fit(placement, Text2PdfConfig())
+    fonts = (_font(),)
+    inserted: list[tuple[object, ...]] = []
+
+    monkeypatch.setattr(
+        visual_lettering,
+        "_select_page_layout",
+        lambda *args, **kwargs: ([placement], "visual", None),
+    )
+    monkeypatch.setattr(
+        visual_lettering,
+        "_refine_page_layout",
+        lambda *args, **kwargs: ([placement], "visual", {}),
+    )
+    monkeypatch.setattr(visual_lettering, "_fit_lettering", lambda *args, **kwargs: fit)
+    monkeypatch.setattr(visual_lettering, "_erase_source_lettering", lambda *args: None)
+    monkeypatch.setattr(
+        visual_lettering,
+        "_insert_lettering",
+        lambda *args, **kwargs: inserted.append((args, kwargs)) or 12,
+    )
+
+    result = visual_lettering.render_visual_page(
+        page,
+        ocr_page,
+        translated_page,
+        Text2PdfConfig(),
+        fonts,
+        DocumentType.MANGA,
+        LlmConfig("layout"),
+    )
+
+    assert result["fallbacks"] == [
+        {
+            "mode": "replacement_glyph",
+            "span_ids": [0],
+            "codepoints": ["U+10FFFF"],
+            "replacement": "?",
+        }
+    ]
+    assert inserted
+    assert "U+10FFFF" in caplog.text
+    assert unsupported_text not in caplog.text
+    document.close()
+
+
+def test_lettering_uses_font_stack_and_archives_every_font() -> None:
+    primary_path = (
+        Path(__file__).resolve().parents[4]
+        / "fonts"
+        / "Montserrat"
+        / "Montserrat-Variable.ttf"
+    )
+    fallback_path = (
+        Path(__file__).resolve().parents[4]
+        / "fonts"
+        / "Noto Sans JP"
+        / "NotoSansJP-Variable.ttf"
+    )
+    fonts = (
+        FontAsset(
+            "Montserrat", "Regular", primary_path, ImageFont.truetype(primary_path, 20)
+        ),
+        FontAsset(
+            "Noto Sans JP", "Regular", fallback_path, ImageFont.truetype(fallback_path, 20)
+        ),
+    )
+    inserted: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    document = SimpleNamespace(xref_length=lambda: 10)
+    page = SimpleNamespace(
+        parent=document,
+        insert_htmlbox=lambda *args, **kwargs: inserted.append((args, kwargs))
+        or (1.0, 1.0),
+    )
+
+    size = visual_lettering._insert_lettering(
+        page,
+        _placement(),
+        "Mixed あ \U0010ffff",
+        fonts,
+        Text2PdfConfig(box_padding_rem=0),
+    )
+
+    assert size == 12
+    assert inserted[0][0][1] == "<div>Mixed あ ?</div>"
+    assert "font-family: Lettering0, Lettering1" in inserted[0][1]["css"]
+    archive = inserted[0][1]["archive"]
+    assert isinstance(archive, pymupdf.Archive)
+    assert archive.has_entry("font-0/Montserrat-Variable.ttf")
+    assert archive.has_entry("font-1/NotoSansJP-Variable.ttf")
+
+
 def test_available_font_resolution_and_placement_text(
     tmp_path: Path,
 ) -> None:
@@ -331,8 +471,10 @@ def test_insert_lettering_fit_only_and_validation_failures(
             Text2PdfConfig(box_padding_rem=100),
             fit_only=True,
         )
-    with pytest.raises(ValueError, match="does not support"):
-        visual_lettering._insert_lettering(page, placement, "😀", (font,), config, fit_only=True)
+    replacement_size = visual_lettering._insert_lettering(
+        page, placement, "😀", (font,), config, fit_only=True
+    )
+    assert replacement_size > 0
 
     observed_rects: list[pymupdf.Rect] = []
 

@@ -107,12 +107,14 @@ def _shared_font_index(
     fonts: tuple[FontAsset, ...], texts: dict[int, str]
 ) -> int | None:
     font_coverage = build_font_coverage(fonts, texts)
-    common_fonts = set(font_coverage[0])
-    for candidates in font_coverage.values():
-        common_fonts.intersection_update(candidates)
-    if not common_fonts:
+    if not font_coverage:
         return None
-    return min(common_fonts)
+    return min(
+        range(len(fonts)),
+        key=lambda font_index: sum(
+            candidates.index(font_index) for candidates in font_coverage.values()
+        ),
+    )
 
 
 def _native_text_geometry(

@@ -25,6 +25,7 @@ from ..model.page_layout_validation_error import PageLayoutValidationError
 from ..model.text2pdf_config import Text2PdfConfig
 from .background_color import sample_background_color
 from .box_font_size import size_visual_placements
+from .font_coverage import missing_glyph_codepoints, replace_unsupported_glyphs
 from .lettering_fit import lettering_candidates, overlaps_preserved_lettering
 from .lettering_style import apply_lettering_emphasis
 from .llm_layout import evaluate_page_layout
@@ -55,6 +56,7 @@ def render_visual_page(
     if original_rotation:
         page.remove_rotation()
     selected_fonts = _available_fonts(fonts, config.font_family)
+    render_fonts = _font_fallback_chain(fonts, selected_fonts)
     placements, layout_source, layout_fallback_reason = _select_page_layout(
         page,
         ocr_page,
@@ -76,7 +78,7 @@ def render_visual_page(
         translated_page,
         placements,
         config,
-        selected_fonts,
+        render_fonts,
         layout_source,
         original_rotation=original_rotation,
     )
@@ -87,7 +89,7 @@ def render_visual_page(
         placements,
         enclosures,
         config,
-        selected_fonts,
+        render_fonts,
         layout_source,
         layout_fallback_reason,
         original_rotation=original_rotation,
@@ -96,9 +98,18 @@ def render_visual_page(
     fitted, fallbacks = _preserve_overlapping_placements(
         fitted, preserved_placements, fallbacks, ocr_page.page
     )
+    fallbacks.extend(
+        _font_glyph_fallbacks(
+            fitted,
+            translated_page,
+            render_fonts,
+            ocr_page.page,
+            layout_source,
+        )
+    )
     _erase_source_lettering(page, fitted, config)
     _insert_fitted_lettering(
-        page, fitted, translated_page, selected_fonts, layout_source
+        page, fitted, translated_page, render_fonts, layout_source
     )
     return {
         "placements": [
@@ -118,7 +129,7 @@ def render_visual_page(
         "fallbacks": fallbacks,
         "fonts": [
             {"family": font.family, "style": font.style, "path": font.path.as_posix()}
-            for font in selected_fonts
+            for font in render_fonts
         ],
     }
 
@@ -488,6 +499,39 @@ def _insert_fitted_lettering(
         )
 
 
+def _font_glyph_fallbacks(
+    fitted: list[LetteringFit],
+    translated_page: TranslatedPageMetadata,
+    fonts: tuple[FontAsset, ...],
+    page_number: int,
+    layout_source: str,
+) -> list[dict[str, object]]:
+    separator = " " if layout_source == "native_vertical_columns" else "\n"
+    fallbacks: list[dict[str, object]] = []
+    for fit in fitted:
+        text = _placement_text(fit.placement, translated_page, separator)
+        missing = missing_glyph_codepoints(fonts, text)
+        if not missing:
+            continue
+        codepoints = [f"U+{codepoint:04X}" for codepoint in missing]
+        span_ids = list(fit.placement.span_ids)
+        logger.warning(
+            "Font glyph fallback page: %s span_ids: %s codepoints: %s replacement: ?",
+            page_number,
+            ", ".join(str(span_id) for span_id in span_ids),
+            ", ".join(codepoints),
+        )
+        fallbacks.append(
+            {
+                "mode": "replacement_glyph",
+                "span_ids": span_ids,
+                "codepoints": codepoints,
+                "replacement": "?",
+            }
+        )
+    return fallbacks
+
+
 def _placement_anchor(
     fit: LetteringFit, layout_source: str
 ) -> pymupdf.Point | None:
@@ -679,6 +723,16 @@ def _available_fonts(
     return matches
 
 
+def _font_fallback_chain(
+    fonts: tuple[FontAsset, ...], preferred_fonts: tuple[FontAsset, ...]
+) -> tuple[FontAsset, ...]:
+    preferred_paths = {font.path.resolve() for font in preferred_fonts}
+    fallback_fonts = tuple(
+        font for font in fonts if font.path.resolve() not in preferred_paths
+    )
+    return (*preferred_fonts, *fallback_fonts)
+
+
 def _placement_text(
     placement: LayoutPlacement,
     translated_page: TranslatedPageMetadata,
@@ -705,7 +759,7 @@ def _insert_lettering(
 ) -> float:
     asset = fonts[placement.font_index]
     font = asset.pdf_font
-    _validate_lettering_glyphs(font, text)
+    text, _ = replace_unsupported_glyphs(fonts, text)
     rect = _lettering_rect(placement, config)
     if rect.is_empty:
         raise LetteringFitError(
@@ -713,9 +767,9 @@ def _insert_lettering(
         )
     size = config.font_size or placement.font_size
     color = placement.text_color if config.preserve_style else config.text_color
-    css = _lettering_css(asset, placement, size, color, compact)
+    css = _lettering_css(fonts, placement.font_index, placement, size, color, compact)
     html = _lettering_html(text)
-    archive = pymupdf.Archive(asset.path.parent.as_posix())
+    archive = _lettering_archive(fonts)
     if fit_only or block_anchor is not None:
         rect, fitted_size = _fit_lettering_story(
             rect,
@@ -743,18 +797,6 @@ def _insert_lettering(
     )
 
 
-def _validate_lettering_glyphs(font: pymupdf.Font, text: str) -> None:
-    missing_glyph = any(
-        not font.has_glyph(ord(character))
-        for character in text
-        if not character.isspace()
-    )
-    if missing_glyph:
-        raise ValueError(
-            "Selected lettering font does not support all translated characters"
-        )
-
-
 def _lettering_rect(
     placement: LayoutPlacement, config: Text2PdfConfig
 ) -> pymupdf.Rect:
@@ -769,28 +811,47 @@ def _lettering_rect(
 
 
 def _lettering_css(
-    asset: FontAsset,
+    fonts: tuple[FontAsset, ...],
+    preferred_font_index: int,
     placement: LayoutPlacement,
     size: float,
     color: str,
     compact: bool,
 ) -> str:
-    filename = asset.path.name.replace("\\", "\\\\").replace("'", "\\'")
-    font_faces = "".join(
-        f"@font-face {{font-family: Lettering; src: url('{filename}');"
-        f"font-weight: {weight}; font-style: {style};}}"
-        for weight in ("normal", "bold")
-        for style in ("normal", "italic")
+    font_faces = ""
+    for index, asset in enumerate(fonts):
+        filename = asset.path.name.replace("\\", "\\\\").replace("'", "\\'")
+        font_faces += "".join(
+            f"@font-face {{font-family: Lettering{index}; "
+            f"src: url('font-{index}/{filename}'); "
+            f"font-weight: {weight}; font-style: {style};}}"
+            for weight in ("normal", "bold")
+            for style in ("normal", "italic")
+        )
+    font_order = (
+        preferred_font_index,
+        *(index for index in range(len(fonts)) if index != preferred_font_index),
     )
+    font_stack = ", ".join(f"Lettering{index}" for index in font_order)
     line_height = "line-height: 1;" if compact else ""
     return (
         font_faces
-        + f"* {{font-family: Lettering; font-size: {size:g}pt; color: {color};"
+        + f"* {{font-family: {font_stack}; font-size: {size:g}pt; color: {color};"
         f"{line_height}}}"
         f"body {{margin: 0; padding: 0; text-align: {placement.alignment};"
         f"font-weight: {'bold' if placement.bold else 'normal'};"
         f"font-style: {'italic' if placement.italic else 'normal'};}}"
     )
+
+
+def _lettering_archive(fonts: tuple[FontAsset, ...]) -> pymupdf.Archive:
+    archive = pymupdf.Archive()
+    for index, asset in enumerate(fonts):
+        archive.add(
+            asset.path.resolve().as_posix(),
+            path=f"font-{index}/{asset.path.name}",
+        )
+    return archive
 
 
 def _lettering_html(text: str) -> str:

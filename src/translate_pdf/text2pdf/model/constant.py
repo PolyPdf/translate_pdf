@@ -46,7 +46,9 @@ Return JSON with a placements array. Each placement contains:
 - eraseRegions: an array of tight x, y, width, height boxes covering the ORIGINAL
   lettering only. Avoid bubble borders, panel borders, illustrations and faces.
 - fontIndex: an index present in fontIndices for EVERY span in this placement.
-  fontIndices indicate verified glyph coverage.
+  fontIndices are ordered by glyph coverage. The renderer uses this font first,
+  then falls back to other installed fonts for missing glyphs. It replaces a
+  glyph with "?" only if no installed font has it.
 - fontSize: return null if any grouped span has fitToBox=true. The renderer
   measures the translated text in the boundingBox. Otherwise give a size in PDF points.
 - textColor and backgroundColor: #RRGGBB colors matching the original region.

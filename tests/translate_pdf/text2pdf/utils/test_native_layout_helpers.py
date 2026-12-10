@@ -349,7 +349,8 @@ def test_native_translation_matching_and_shared_fonts(monkeypatch: pytest.Monkey
     fonts = (first_font, FontAsset("Other", "Regular", first_font.path, first_font.metrics))
     supported = [GlyphFont({ord("a")}), GlyphFont({ord("b")})]
     monkeypatch.setattr(FontAsset, "pdf_font", property(lambda asset: supported[fonts.index(asset)]))
-    assert native_text_layout._shared_font_index(fonts, {0: "a", 1: "b"}) is None
+    assert native_text_layout._shared_font_index(fonts, {0: "a", 1: "b"}) == 0
+    assert native_text_layout._shared_font_index(fonts, {}) is None
     monkeypatch.setattr(FontAsset, "pdf_font", property(lambda _: GlyphFont({ord("a"), ord("b")})))
     assert native_text_layout._shared_font_index(fonts, {0: "a", 1: "b"}) == 0
 
