@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from shutil import copy2
+from uuid import uuid4
 
 from ..model.constant import (
     ARTIFACTS_DIRECTORY,
@@ -23,9 +24,9 @@ def generate_output_path(output_path: Path | None = None) -> Path:
 
 
 def generate_run_path(output_path: Path | None = None) -> Path:
-    current_time = datetime.now().strftime("%Y%m%d%H%M%S")
-    run_path = generate_output_path(output_path) / current_time
-    run_path.mkdir(parents=True, exist_ok=True)
+    current_time = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    run_path = generate_output_path(output_path) / f"{current_time}-{uuid4().hex}"
+    run_path.mkdir(parents=True, exist_ok=False)
     return run_path
 
 

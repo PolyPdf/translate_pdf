@@ -1,5 +1,4 @@
 import logging
-from collections.abc import Sequence
 from pathlib import Path
 from time import perf_counter
 from typing import NoReturn
@@ -29,7 +28,6 @@ from ..shared.litellm.utils.payload import compact_json
 from ..shared.litellm.utils.token_usage import TokenUsageCollector, track_token_usage
 from ..shared.model.extraction_quality import ExtractionQuality
 from ..shared.model.processing_status import ProcessingStatus
-from ..shared.model.translation import TranslationSpan
 from .model.constant import (
     CONTEXT_SAFETY_TOKENS,
     DEFAULT_TRANSLATION_MODEL,
@@ -37,9 +35,7 @@ from .model.constant import (
     TRANSLATION_PROMPT_VERSION,
 )
 from .model.metadata import (
-    TextTranslationMetadata,
     TranslatedPageMetadata,
-    TranslatedTextMetadata,
     TranslationMetadata,
 )
 from .model.text_batch import TranslationBatch
@@ -60,6 +56,7 @@ from .utils.error_details import format_translation_request_error
 from .utils.metadata import get_translation_path, write_translation_metadata
 from .utils.retry import is_context_window_error, is_output_repetition_error
 from .utils.step_report import write_translation_step_report
+from .utils.translation_cache import _build_translated_page, _restore_cached_page
 
 logger = logging.getLogger(__name__)
 type PendingTranslationBatch = tuple[TranslationBatch, int, tuple[str, ...]]
@@ -428,52 +425,6 @@ def _handle_unchanged_translations(
             perf_counter() - started_at,
         )
     return True
-
-
-def _build_translated_page(
-    page: PageMetadata,
-    translations: dict[int, str],
-    warnings: dict[int, str],
-) -> TranslatedPageMetadata:
-    return TranslatedPageMetadata(
-        page=page.page,
-        text=[
-            TranslatedTextMetadata(
-                translation=TextTranslationMetadata(
-                    source_text=span.text,
-                    translation=translations.get(index, span.text),
-                    warning=warnings.get(index),
-                ),
-                font_family=span.font_family,
-                font_size=span.font_size,
-                bounding_box=span.bounding_box,
-            )
-            for index, span in enumerate(page.text)
-        ],
-    )
-
-
-def _restore_cached_page(
-    page: PageMetadata,
-    span_translations: Sequence[TranslationSpan],
-) -> TranslatedPageMetadata | None:
-    expected_indices = list(range(len(page.text)))
-    if [span["index"] for span in span_translations] != expected_indices:
-        return None
-    if any(
-        source.text.strip() and not stored["translation"].strip()
-        for source, stored in zip(page.text, span_translations, strict=True)
-    ):
-        return None
-    translations = {
-        int(span["index"]): str(span["translation"]) for span in span_translations
-    }
-    warnings = {
-        int(span["index"]): str(span["warning"])
-        for span in span_translations
-        if span["warning"] is not None
-    }
-    return _build_translated_page(page, translations, warnings)
 
 
 def _queue_smaller_batches(

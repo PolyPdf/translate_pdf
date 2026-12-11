@@ -33,7 +33,7 @@ jobs:
           fi
 
       - name: Check coverage
-        run: uv run --locked pytest --cov-fail-under=90
+        run: uv run --locked pytest --cov-fail-under=100
 
       - name: Check Ruff
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
