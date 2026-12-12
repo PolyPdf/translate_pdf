@@ -6,6 +6,9 @@ from pathlib import Path
 import pymupdf
 
 from ..model.constant import (
+    MAX_PDF_PAGE_COUNT,
+    MAX_PDF_SIZE_BYTES,
+    MAX_PDF_SIZE_MIB,
     PDF_EOF_MARKER,
     PDF_HEADER_PATTERN,
     PDF_HEADER_READ_SIZE,
@@ -36,6 +39,10 @@ def _validate_pdf_file(input_path: Path) -> None:
         raise PdfValidationError("Input PDF must be a regular file")
     if file_stat.st_size == 0:
         raise PdfValidationError("Input PDF must not be empty")
+    if file_stat.st_size > MAX_PDF_SIZE_BYTES:
+        raise PdfValidationError(
+            f"Input PDF exceeds the {MAX_PDF_SIZE_MIB} MiB size limit"
+        )
 
     with input_path.open("rb") as source:
         if re.match(PDF_HEADER_PATTERN, source.read(PDF_HEADER_READ_SIZE)) is None:
@@ -57,6 +64,8 @@ def _validate_pdf_document(document: pymupdf.Document) -> None:
         raise PdfValidationError("Input PDF has damaged document structure")
     if document.page_count < 1:
         raise PdfValidationError("Input PDF must contain at least one page")
+    if document.page_count > MAX_PDF_PAGE_COUNT:
+        raise PdfValidationError("Input PDF exceeds the 1500 page limit")
     for page_number in range(document.page_count):
         page = document.load_page(page_number)
         if page.rect.is_empty or page.rect.is_infinite:

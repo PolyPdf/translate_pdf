@@ -1,6 +1,8 @@
 """Typed model configuration accepted by SDK processing settings."""
 
+import ipaddress
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from .constant import DEFAULT_DEEPSEEK_API_BASE, DEFAULT_OLLAMA_API_BASE
 from .llm_model import LlmModel
@@ -33,6 +35,7 @@ class LlmConfig:
         _validate_required_text("model", self.model)
         if self.api_base is not None:
             _validate_required_text("api_base", self.api_base)
+            _validate_api_base(self.api_base)
         if self.api_key is not None and (
             not isinstance(self.api_key, str) or not self.api_key.strip()
         ):
@@ -69,6 +72,43 @@ def _validate_required_text(setting_name: str, value: str) -> None:
     """Require a non-empty string configuration value."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{setting_name} must be a non-empty string")
+
+
+def _validate_api_base(value: str) -> None:
+    """Require TLS for public endpoints while supporting private LLM servers."""
+    try:
+        endpoint = urlsplit(value)
+        host = endpoint.hostname
+        port = endpoint.port
+    except ValueError as error:
+        raise ValueError("api_base must be a valid provider URL") from error
+    try:
+        address = ipaddress.ip_address(host) if host is not None else None
+    except ValueError:
+        address = None
+    private_host = (
+        address is not None
+        and (address.is_private or address.is_loopback or address.is_link_local)
+    ) or (
+        host is not None
+        and address is None
+        and (
+            "." not in host
+            or host.casefold() == "localhost"
+            or host.casefold().endswith((".localhost", ".local", ".lan", ".internal"))
+        )
+    )
+    if (
+        endpoint.scheme not in {"http", "https"}
+        or host is None
+        or (port is not None and not 1 <= port <= 65535)
+        or endpoint.username is not None
+        or endpoint.password is not None
+        or (endpoint.scheme == "http" and not private_host)
+    ):
+        raise ValueError(
+            "api_base must use HTTPS for public hosts and cannot contain credentials"
+        )
 
 
 def _validate_token_limit(setting_name: str, value: int | None) -> None:
