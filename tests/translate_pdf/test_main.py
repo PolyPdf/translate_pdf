@@ -9,21 +9,63 @@ import pytest
 import translate_pdf as package
 from translate_pdf import main as application
 from translate_pdf.shared.config.database import DatabaseConfig
+from translate_pdf.shared.config.model.app_config import AppConfig
+from translate_pdf.shared.database.utils.connection_scope import (
+    current_connection_provider,
+)
 from translate_pdf.shared.logging.utils import logging_config
 from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
 
 
-def test_main_loads_dotenv_settings_and_runs_application(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = {"POSTGRES_DB": "db", "APP_USER": "user", "APP_PASSWORD": "secret"}
+@pytest.mark.parametrize(
+    ("run_end2end", "passed", "expected"),
+    [(False, True, 0), (True, True, 0), (True, False, 1)],
+)
+def test_main_loads_dotenv_settings_and_runs_application(
+    monkeypatch: pytest.MonkeyPatch, run_end2end: bool, passed: bool, expected: int
+) -> None:
+    monkeypatch.setattr(application, "RUN_END2END", run_end2end)
+    settings = {
+        "POSTGRES_DB": "db", "APP_USER": "user", "APP_PASSWORD": "secret",
+        "API_KEY_LLM": "model-key",
+    }
     database = DatabaseConfig("host", 5432, "db", "user", "secret")
     monkeypatch.setattr(application, "configure_logging", lambda: None)
     monkeypatch.setattr(application, "dotenv_values", lambda _: settings)
     monkeypatch.setattr(DatabaseConfig, "from_settings", lambda values: database)
     calls: list[tuple[DatabaseConfig, str | None]] = []
     monkeypatch.setattr(application, "_run_application", lambda db, key: calls.append((db, key)) or 0)
+    sdk_config = application.SdkConfig(
+        ocr=application.OCRConfig(max_workers=4),
+        text2pdf=application.Text2PdfConfig(font_family="Roboto"),
+        translation=application.TranslationProviderConfig(
+            model="custom/model", api_key="model-key"
+        ),
+    )
+    builder_keys: list[str | None] = []
+    monkeypatch.setattr(
+        application, "_build_sdk_config",
+        lambda key: builder_keys.append(key) or sdk_config,
+    )
+    suites: list[AppConfig] = []
 
-    assert application.main() == 0
-    assert calls == [(database, None)]
+    def run_samples(config: AppConfig) -> dict[str, object]:
+        assert current_connection_provider() is not None
+        assert config.ocr_provider == sdk_config.ocr_provider
+        assert config.ocr is sdk_config.ocr
+        assert config.text2pdf is sdk_config.text2pdf
+        assert config.translation_provider == sdk_config.translation_provider
+        assert config.translation is sdk_config.translation
+        suites.append(config)
+        return {"passed": passed}
+
+    monkeypatch.setattr(application, "run_suite", run_samples)
+
+    assert application.main() == expected
+    assert calls == ([] if run_end2end else [(database, "model-key")])
+    assert builder_keys == (["model-key"] if run_end2end else [])
+    assert len(suites) == int(run_end2end)
+    assert current_connection_provider() is None
 
 
 def test_main_reports_database_setup_error(monkeypatch: pytest.MonkeyPatch) -> None:

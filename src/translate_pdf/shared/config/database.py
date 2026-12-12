@@ -1,6 +1,5 @@
 """Typed PostgreSQL connection settings and connection helpers."""
 
-import ipaddress
 import logging
 import os
 from collections.abc import Iterator, Mapping
@@ -55,9 +54,7 @@ class DatabaseConfig:
             database=_required_env("POSTGRES_DB", settings),
             user=_required_env("APP_USER", settings),
             password=_required_env("APP_PASSWORD", settings),
-            sslmode=settings.get("DB_SSLMODE") or _default_sslmode(
-                settings.get("DB_HOST", "localhost")
-            ),
+            sslmode=settings.get("DB_SSLMODE"),
             sslrootcert=settings.get("DB_SSLROOTCERT"),
             sslcert=settings.get("DB_SSLCERT"),
             sslkey=settings.get("DB_SSLKEY"),
@@ -73,7 +70,7 @@ class DatabaseConfig:
             dbname=self.database,
             user=self.user,
             password=self.password,
-            sslmode=self.sslmode or _default_sslmode(self.host),
+            sslmode=self.sslmode,
             sslrootcert=self.sslrootcert,
             sslcert=self.sslcert,
             sslkey=self.sslkey,
@@ -159,12 +156,3 @@ def _read_connect_timeout(settings: Mapping[str, str]) -> int:
     if timeout < 1:
         raise RuntimeError("DB_CONNECT_TIMEOUT must be positive")
     return timeout
-
-
-def _default_sslmode(host: str) -> str:
-    """Use verified TLS remotely and allow plaintext only for loopback."""
-    try:
-        is_loopback = ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        is_loopback = host.casefold() == "localhost"
-    return "disable" if is_loopback else "verify-full"

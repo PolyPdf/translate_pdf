@@ -6,10 +6,11 @@ from pathlib import Path
 import psycopg2
 from dotenv import dotenv_values
 
+from translate_pdf.end2end.model.end2end_config import End2EndConfig
+from translate_pdf.end2end.runner import run_suite
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
     LlmModel,
-    LlmOcrConfig,
     OCRConfig,
     OCRDpi,
     OCRLanguage,
@@ -20,9 +21,16 @@ from translate_pdf.sdk.v1 import (
     TranslationProviderType,
     TranslationSDK,
 )
+from translate_pdf.shared.config.model.app_config import AppConfig
 from translate_pdf.shared.config.model.constant import (
     DATABASE_CONNECTION_MAX_RETRIES,
     PROJECT_ROOT,
+)
+from translate_pdf.shared.database.utils.connection_provider import (
+    PostgresConnectionProvider,
+)
+from translate_pdf.shared.database.utils.connection_scope import (
+    use_connection_provider,
 )
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
@@ -42,15 +50,16 @@ from translate_pdf.text2pdf.utils.final_pdf_cache import (
 
 logger = logging.getLogger("translate_pdf.main")
 
-DOCUMENT_NAME = "COLORED_DRAWING_BOOK"
+DOCUMENT_NAME = "SOCRATES"
 INPUT_DIRECTORY = Path("data/assets/input")
 OUTPUT_DIRECTORY = Path("data/assets/output")
-MODEL_NAME = LlmModel.OPENAI_GPT_6_LUNA
+MODEL_NAME = LlmModel.OLLAMA_GEMMA4_12B
 SOURCE_LANGUAGE = "jpn"
 TARGET_LANGUAGE = "spa"
 NO_CACHE = True
 WRITE_ARTIFACTS = True
 DEFAULT_OCR_DPI = OCRDpi.MEDIUM
+RUN_END2END = True
 
 
 def main() -> int:
@@ -63,6 +72,8 @@ def main() -> int:
             if value is not None
         }
         database_config = DatabaseConfig.from_settings(settings)
+        if RUN_END2END:
+            return _run_end2end(database_config, settings.get("API_KEY_LLM"))
         return _run_application(database_config, settings.get("API_KEY_LLM"))
     except Exception as error:
         # Exception messages may contain document text or configuration values.
@@ -71,6 +82,50 @@ def main() -> int:
             type(error).__name__,
         )
         return 1
+
+
+def _run_end2end(database_config: DatabaseConfig, api_key: str | None) -> int:
+    """Run the sample suite with the same processing settings as the application."""
+    sdk_config = _build_sdk_config(api_key)
+    config = AppConfig(
+        document_name=DOCUMENT_NAME,
+        input_directory=INPUT_DIRECTORY,
+        output_directory=OUTPUT_DIRECTORY,
+        no_cache=sdk_config.no_cache,
+        write_artifacts=WRITE_ARTIFACTS,
+        ocr_provider=sdk_config.ocr_provider,
+        ocr=sdk_config.ocr,
+        text2pdf=sdk_config.text2pdf,
+        translation_provider=sdk_config.translation_provider,
+        translation=sdk_config.translation,
+        source_language=sdk_config.source_language,
+        target_language=sdk_config.target_language,
+        end2end=End2EndConfig(
+            manifest=Path("src/translate_pdf/end2end/samples/suite.json"),
+            results_directory=Path("data/end2end"),
+            final_language=TARGET_LANGUAGE,
+            cases=(
+                "digital-facts",
+                "scanned-notice",
+                "dialogue-synonyms",
+                "multipage-report",
+                "japanese-dialogue",
+                "scientific-essay",
+                "manga-vertical",
+                "manhwa-horizontal",
+                "vertical-japanese",
+                "scientific-response-study",
+                "scientific-cohort-study"
+            ),
+            repetitions=3,
+            minimum_score=90,
+            maximum_drop=2,
+        ),
+    )
+    provider = PostgresConnectionProvider(database_config)
+    with use_connection_provider(provider):
+        report = run_suite(config)
+    return 0 if report["passed"] else 1
 
 
 def _run_application(
@@ -156,21 +211,21 @@ def _build_sdk_config(api_key: str | None) -> SdkConfig:
     """Build typed SDK settings from the standalone command's constants."""
     api_key = api_key or None
     return SdkConfig(
-        ocr_provider=OcrProviderType.LLM_OCR,
+        ocr_provider=OcrProviderType.RAPIDOCR,
         ocr=OCRConfig(
-            ocr_language=OCRLanguage.JAPANESE,
+            ocr_language=OCRLanguage.SPANISH,
             ocr_dpi=DEFAULT_OCR_DPI,
             max_workers=2,
-            llm_ocr=LlmOcrConfig(model=MODEL_NAME, api_key=api_key),
+            #llm_ocr=LlmOcrConfig(model=MODEL_NAME, api_key=api_key),
         ),
         text2pdf=Text2PdfConfig(
             preserve_style=True,
             fonts_directory=Path("fonts"),
         ),
         translation_provider=TranslationProviderType.LITELLM,
-        translation=TranslationProviderConfig(model=MODEL_NAME, api_key=api_key),
-        source_language=SOURCE_LANGUAGE,
-        target_language=TARGET_LANGUAGE,
+        translation=TranslationProviderConfig(model=LlmModel.OPENAI_GPT_6_LUNA, api_key=api_key),
+        source_language="spa",
+        target_language="eng",
         no_cache=NO_CACHE,
     )
 

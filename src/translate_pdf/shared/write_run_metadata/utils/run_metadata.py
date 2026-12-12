@@ -105,6 +105,7 @@ def _write_run_file(
         "tokenUsage": token_usage,
         "steps": steps,
     }
+    run_path.mkdir(parents=True, exist_ok=True)
     json_path.write_text(
         json.dumps(output, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

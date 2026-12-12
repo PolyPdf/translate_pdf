@@ -94,7 +94,11 @@ def test_exception_logging_redacts_messages_and_keeps_traceback() -> None:
     assert formatter.format(plain_record) == "No failure"
 
 
-def test_run_metadata_variants_merge_steps_and_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("missing_directory", [False, True])
+def test_run_metadata_variants_merge_steps_and_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_directory: bool
+) -> None:
+    run_path = tmp_path / "missing" / "run" if missing_directory else tmp_path
     steps = [
         {
             "step": "ocr",
@@ -113,16 +117,17 @@ def test_run_metadata_variants_merge_steps_and_artifacts(tmp_path: Path, monkeyp
             "tokenUsage": empty_token_usage(),
         },
     ]
-    monkeypatch.setattr(run_metadata, "get_processing_run_path", lambda run_id: tmp_path)
+    monkeypatch.setattr(run_metadata, "get_processing_run_path", lambda run_id: run_path)
     monkeypatch.setattr(run_metadata, "get_processing_run_steps", lambda run_id: steps)
     monkeypatch.setattr(run_metadata, "get_processing_run_app_config", lambda run_id: {"run": run_id})
     path = run_metadata.write_run_metadata(1)
-    assert path.parent == tmp_path
-    cached = run_metadata.write_cached_run_metadata(tmp_path, {"cached": True}, tmp_path / "cache.pdf")
-    initial = run_metadata.write_initial_run_metadata(tmp_path, {})
-    failed = run_metadata.write_failed_run_metadata(tmp_path, {}, ["error"])
+    assert path.parent == run_path
+    assert path.is_file()
+    cached = run_metadata.write_cached_run_metadata(run_path, {"cached": True}, run_path / "cache.pdf")
+    initial = run_metadata.write_initial_run_metadata(run_path, {})
+    failed = run_metadata.write_failed_run_metadata(run_path, {}, ["error"])
     assert cached == initial == failed == path
-    run_metadata._write_run_file(tmp_path, {}, [], success=True, status="OK", error_list=[], artifacts=[])
+    run_metadata._write_run_file(run_path, {}, [], success=True, status="OK", error_list=[], artifacts=[])
 
 
 def test_output_paths_default_and_hash_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

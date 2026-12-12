@@ -10,7 +10,6 @@ from translate_pdf.end2end.model.benchmark_case import BenchmarkCase
 from translate_pdf.end2end.model.end2end_config import End2EndConfig
 from translate_pdf.end2end.model.pipeline_result import PipelineResult
 from translate_pdf.end2end.model.reference_page import ReferencePage
-from translate_pdf.end2end.model.setup_error import End2EndSetupError
 from translate_pdf.end2end.runner import run_suite
 from translate_pdf.end2end.utils.exports import export_report as write_report
 from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
@@ -42,7 +41,6 @@ def _install_runner_mocks(
     comparison_error: Exception | None = None,
 ) -> RunnerObservations:
     observations = RunnerObservations([], [], [], [], [], [], [])
-    monkeypatch.setattr(runner, "require_dev_mode", lambda: None)
     monkeypatch.setattr(runner, "load_cases", lambda manifest: cases)
     monkeypatch.setattr(runner, "verify_benchmark_schema", lambda: None)
     monkeypatch.setattr(runner, "register_case", lambda case, content: len(observations.configs) + len(cases))
@@ -256,21 +254,15 @@ def test_run_suite_rejects_invalid_options_before_database_work(
     kwargs: dict[str, object],
     message: str,
 ) -> None:
-    monkeypatch.setattr(runner, "require_dev_mode", lambda: None)
     monkeypatch.setattr(runner, "verify_benchmark_schema", lambda: pytest.fail("schema check must not run"))
     config = _config(tmp_path)
     with pytest.raises(ValueError, match=message):
         run_suite(config, **kwargs)
 
 
-def test_run_suite_requires_dev_mode_and_valid_pdf_page_count(
+def test_run_suite_requires_valid_pdf_page_count(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(runner, "require_dev_mode", lambda: (_ for _ in ()).throw(End2EndSetupError("disabled")))
-    config = _config(tmp_path)
-    with pytest.raises(End2EndSetupError):
-        run_suite(config)
-    monkeypatch.setattr(runner, "require_dev_mode", lambda: None)
     monkeypatch.setattr(runner, "verify_benchmark_schema", lambda: None)
     case = make_case(
         tmp_path / "input",

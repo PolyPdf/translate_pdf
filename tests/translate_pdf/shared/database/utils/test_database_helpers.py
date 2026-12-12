@@ -97,7 +97,7 @@ def test_database_config_and_connection_retry(monkeypatch: pytest.MonkeyPatch) -
         "dbname": "db",
         "user": "user",
         "password": "password",
-        "sslmode": "disable",
+        "sslmode": None,
         "sslrootcert": None,
         "sslcert": None,
         "sslkey": None,

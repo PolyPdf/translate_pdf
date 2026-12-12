@@ -4,7 +4,7 @@
 --    enable auto-commit, select the PHASE 1 statements, and execute them.
 -- 2) Connect to translate_pdf in DBeaver, select PHASE 2 through the line before
 --    PHASE 3, and execute that selection.
--- 3) If DEV_MODE=True, also execute the PHASE 3 selection.
+-- 3) Execute the PHASE 3 selection to create the benchmark tables and grants.
 -- PostgreSQL requires this reconnect because CREATE DATABASE cannot switch the
 -- active connection. The app role and database must be new.
 --
@@ -560,10 +560,10 @@ SET language_name = EXCLUDED.language_name;
 
 COMMIT;
 
--- PHASE 3 (optional): Run only when DEV_MODE=True.
+-- PHASE 3: Create benchmark tables and grants.
 -- Benchmark tables and grants from database/04_end2end.sql.
 
--- Create benchmark-only tables and privileges when developer mode is enabled.
+-- Create benchmark tables and privileges during every database bootstrap.
 
 BEGIN;
 

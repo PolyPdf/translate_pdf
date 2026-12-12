@@ -23,7 +23,6 @@ from .model.constant import JUDGE_PROMPT_VERSION, SCORER_VERSION
 from .model.end2end_config import End2EndConfig
 from .utils.comparison_pdf import render_comparison_pdf
 from .utils.corpus import load_cases, select_cases
-from .utils.dev_mode import require_dev_mode
 from .utils.evaluation import evaluate
 from .utils.exports import export_pdf, export_report, model_directory
 from .utils.pipeline import run_pipeline
@@ -57,7 +56,6 @@ def run_suite(
     results_directory: Path | None = None,
 ) -> dict[str, object]:
     """Run fresh OCR, translation, and layout for every attempt."""
-    require_dev_mode()
     options = config.end2end
     (
         repetitions,

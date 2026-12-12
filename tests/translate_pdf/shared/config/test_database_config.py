@@ -43,15 +43,9 @@ def test_connect_timeout_rejects_bad_values(settings: dict[str, str], message: s
 
 
 @pytest.mark.parametrize(
-    ("host", "expected"),
-    [
-        ("localhost", "disable"),
-        ("127.0.0.1", "disable"),
-        ("::1", "disable"),
-        ("db.example.com", "verify-full"),
-    ],
+    "host", ["localhost", "127.0.0.1", "::1", "db.example.com"],
 )
-def test_database_sslmode_defaults_by_host(host: str, expected: str) -> None:
+def test_database_sslmode_is_unset_by_default(host: str) -> None:
     settings = {
         "DB_HOST": host,
         "POSTGRES_DB": "db",
@@ -59,7 +53,7 @@ def test_database_sslmode_defaults_by_host(host: str, expected: str) -> None:
         "APP_PASSWORD": "password",
     }
 
-    assert database.DatabaseConfig.from_settings(settings).sslmode == expected
+    assert database.DatabaseConfig.from_settings(settings).sslmode is None
 
 
 def test_database_sslmode_can_be_overridden() -> None:
