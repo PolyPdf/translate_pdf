@@ -1,10 +1,13 @@
 """Convert Layout's JSON into the existing page result without losing picture text."""
 
+from itertools import groupby
 from typing import cast
 
 from ..model.metadata import TextSpan
 from ..model.ocr_result import OcrResult
+from .line_spans import merge_line_spans
 from .metadata import extract_text_metadata
+from .paragraphs import join_paragraphs
 
 
 def object_fields(value: object) -> dict[str, object]:
@@ -47,21 +50,20 @@ def _span_key(span: TextSpan) -> tuple[str, tuple[float, float, float, float]]:
     return span["text"], span["bbox"]
 
 
+def _source_blocks(
+    fulltext: object,
+    boxes: list[dict[str, object]],
+) -> list[list[dict[str, object]]]:
+    if fulltext is not None:
+        return [object_items(block.get("lines")) for block in object_items(fulltext)]
+    return [object_items(box.get("textlines")) for box in boxes]
+
+
 def _source_lines(
     fulltext: object,
     boxes: list[dict[str, object]],
 ) -> list[dict[str, object]]:
-    if fulltext is not None:
-        return [
-            line
-            for block in object_items(fulltext)
-            for line in object_items(block.get("lines"))
-        ]
-    return [
-        line
-        for box in boxes
-        for line in object_items(box.get("textlines"))
-    ]
+    return [line for block in _source_blocks(fulltext, boxes) for line in block]
 
 
 def _normalize_lines(source_lines: list[dict[str, object]]) -> list[list[TextSpan]]:
@@ -135,10 +137,33 @@ def _build_text(lines: list[list[TextSpan]]) -> str:
     ) + ("\n" if lines else "")
 
 
+def _join_block_paragraphs(
+    ordered_lines: list[list[TextSpan]],
+    blocks: list[list[dict[str, object]]],
+) -> list[TextSpan]:
+    block_indices = {
+        _span_key(span): index
+        for index, block in enumerate(blocks)
+        for line in _normalize_lines(block)
+        for span in line
+    }
+    return join_paragraphs(
+        [
+            [span for line in lines for span in merge_line_spans(line)]
+            for _, lines in groupby(
+                filter(None, ordered_lines),
+                key=lambda line: block_indices[_span_key(line[0])],
+            )
+        ]
+    )
+
+
 def parse_layout_result(
     value: object,
     page_number: int,
     ocr_attempted: bool,
+    *,
+    paragraphs: bool = False,
 ) -> OcrResult:
     pages = object_items(object_fields(value).get("pages"))
     if len(pages) != 1 or pages[0].get("page_number") != page_number:
@@ -146,15 +171,17 @@ def parse_layout_result(
 
     page = pages[0]
     boxes = object_items(page.get("boxes"))
-    lines = _normalize_lines(_source_lines(page.get("fulltext"), boxes))
+    fulltext = page.get("fulltext")
+    lines = _normalize_lines(_source_lines(fulltext, boxes))
     ordered_lines = _ordered_lines(boxes, lines)
+    spans = (
+        _join_block_paragraphs(ordered_lines, _source_blocks(fulltext, boxes))
+        if paragraphs
+        else [span for line in ordered_lines for span in merge_line_spans(line)]
+    )
     return OcrResult(
         page_number=page_number,
         text=_build_text(ordered_lines),
-        metadata=extract_text_metadata(
-            span
-            for line in ordered_lines
-            for span in line
-        ),
+        metadata=extract_text_metadata(spans),
         ocr_attempted=ocr_attempted,
     )

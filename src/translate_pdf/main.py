@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 
 from translate_pdf.end2end.model.end2end_config import End2EndConfig
 from translate_pdf.end2end.runner import run_suite
+from translate_pdf.ocr2pdf.model.llm_ocr_config import LlmOcrConfig
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
     LlmModel,
@@ -33,6 +34,7 @@ from translate_pdf.shared.database.utils.connection_scope import (
     use_connection_provider,
 )
 from translate_pdf.shared.file_context.model.file_context import FileContext
+from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 from translate_pdf.shared.output.utils.output import generate_run_path
 from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
@@ -53,9 +55,10 @@ logger = logging.getLogger("translate_pdf.main")
 DOCUMENT_NAME = "SOCRATES"
 INPUT_DIRECTORY = Path("data/assets/input")
 OUTPUT_DIRECTORY = Path("data/assets/output")
-MODEL_NAME = LlmModel.OLLAMA_GEMMA4_12B
+MODEL_NAME = LlmModel.OPENAI_GPT_6_LUNA
 SOURCE_LANGUAGE = "jpn"
 TARGET_LANGUAGE = "spa"
+# Reuse each stage independently using its own source and processing settings.
 NO_CACHE = True
 WRITE_ARTIFACTS = True
 DEFAULT_OCR_DPI = OCRDpi.MEDIUM
@@ -117,7 +120,7 @@ def _run_end2end(database_config: DatabaseConfig, api_key: str | None) -> int:
                 "scientific-response-study",
                 "scientific-cohort-study"
             ),
-            repetitions=3,
+            repetitions=1,
             minimum_score=90,
             maximum_drop=2,
         ),
@@ -211,16 +214,17 @@ def _build_sdk_config(api_key: str | None) -> SdkConfig:
     """Build typed SDK settings from the standalone command's constants."""
     api_key = api_key or None
     return SdkConfig(
-        ocr_provider=OcrProviderType.RAPIDOCR,
+        ocr_provider=OcrProviderType.RAPIDTESS,
         ocr=OCRConfig(
             ocr_language=OCRLanguage.SPANISH,
-            ocr_dpi=DEFAULT_OCR_DPI,
+            ocr_dpi=OCRDpi.MEDIUM,
             max_workers=2,
-            #llm_ocr=LlmOcrConfig(model=MODEL_NAME, api_key=api_key),
+            llm_ocr=LlmOcrConfig(model=LlmModel.OLLAMA_GEMMA4_12B, api_key=api_key),
         ),
         text2pdf=Text2PdfConfig(
             preserve_style=True,
             fonts_directory=Path("fonts"),
+            llm=LlmConfig(model=LlmModel.OPENAI_GPT_6_LUNA, api_key=api_key),
         ),
         translation_provider=TranslationProviderType.LITELLM,
         translation=TranslationProviderConfig(model=LlmModel.OPENAI_GPT_6_LUNA, api_key=api_key),

@@ -83,7 +83,13 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
                 observed_ocr,
                 force_ocr=force_ocr,
             )
-            result = parse_layout_result(json.loads(raw), page_number, ocr_attempted)
+            result = parse_layout_result(
+                json.loads(raw),
+                page_number,
+                ocr_attempted,
+                # Scans and artwork keep their lines: each may be a separate label.
+                paragraphs=not ocr_attempted and not page.get_images(full=True),
+            )
             if not result.text.strip() and native_text.strip():
                 raise ValueError("Layout returned no text for a native text page")
             return result

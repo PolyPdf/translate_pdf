@@ -128,7 +128,7 @@ def run_suite(
         config.ocr_provider.value,
         config.ocr.llm_ocr.model,
         options.final_language,
-        (config.text2pdf.llm or config.translation).model,
+        (config.text2pdf.layout or config.text2pdf.llm or config.ocr.llm_ocr).model,
         _judge_model_name(judge),
     )
     export_config: dict[str, object] = {

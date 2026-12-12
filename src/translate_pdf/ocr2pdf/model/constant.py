@@ -32,3 +32,17 @@ LLM_OCR_USER_PROMPT = (
     "The PDF page measures {page_width:g} by {page_height:g} points. "
     "Transcribe every visible text element from this one page."
 )
+# Widest gap, in font sizes, between fragments of the same printed line.
+LINE_SPAN_MAXIMUM_GAP_RATIO = 2.0
+# Paragraph detection, mostly as multiples of the font size.
+PARAGRAPH_SIZE_TOLERANCE = 0.5
+PARAGRAPH_INDENT_RATIO = 0.5
+PARAGRAPH_FILL_TOLERANCE_RATIO = 6.0
+PARAGRAPH_MAXIMUM_PITCH_RATIO = 2.5
+# Rows farther apart than this multiple of the usual pitch start a paragraph.
+PARAGRAPH_PITCH_TOLERANCE_RATIO = 1.25
+# Loose line spacing puts each line in its own block. Such lines join only when a
+# line of at least this many words stops mid-sentence.
+PARAGRAPH_MINIMUM_WRAPPED_WORDS = 4
+PARAGRAPH_SENTENCE_ENDINGS = ".!?…:;"
+PARAGRAPH_CLOSING_MARKS = "\"'”’»)]"

@@ -10,6 +10,7 @@ from ...model.metadata import TextSpan
 from ...model.ocr_config import OCRConfig
 from ...model.ocr_result import OcrResult
 from ...model.py_mu_pdf_text import PyMuPDFTextPageData
+from ...utils.line_spans import merge_line_spans
 from ...utils.pdf_runtime import pdf_runtime
 from ..ocr_provider import OcrProvider
 from ..page_range_ocr_worker import PageRangeOcrWorker
@@ -129,7 +130,7 @@ class PyMuPDFPageProvider(OcrProvider):
             span
             for block in page_data.get("blocks", [])
             for line in block.get("lines", [])
-            for span in line.get("spans", [])
+            for span in merge_line_spans(line.get("spans", []))
         ]
 
     @abstractmethod
