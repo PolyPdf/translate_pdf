@@ -1,4 +1,8 @@
-"""Standalone application adapter showing how to call the translation SDK."""
+"""Example application showing how to call the translation SDK.
+
+Edit the default values below, then run ``uv run translate-pdf`` from the
+repository root. Database credentials and ``API_KEY_LLM`` are read from ``.env``.
+"""
 
 import logging
 from pathlib import Path
@@ -11,10 +15,10 @@ from translate_pdf.end2end.runner import run_suite
 from translate_pdf.ocr2pdf.model.llm_ocr_config import LlmOcrConfig
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
+    Language,
     LlmModel,
     OCRConfig,
     OCRDpi,
-    OCRLanguage,
     OcrProviderType,
     SdkConfig,
     Text2PdfConfig,
@@ -52,17 +56,47 @@ from translate_pdf.text2pdf.utils.final_pdf_cache import (
 
 logger = logging.getLogger("translate_pdf.main")
 
-DOCUMENT_NAME = "SOCRATES"
+# Input document: INPUT_DIRECTORY / "<DOCUMENT_NAME>.pdf".
+DOCUMENT_NAME = "DOCUMENT_NAME_1"
 INPUT_DIRECTORY = Path("data/assets/input")
 OUTPUT_DIRECTORY = Path("data/assets/output")
-MODEL_NAME = LlmModel.OPENAI_GPT_6_LUNA
-SOURCE_LANGUAGE = "jpn"
-TARGET_LANGUAGE = "spa"
+
+## Language Config
+SOURCE_LANGUAGE = Language.JAPANESE
+TARGET_LANGUAGE = Language.ENGLISH
+
+
 # Reuse each stage independently using its own source and processing settings.
-NO_CACHE = True
+NO_CACHE = False
 WRITE_ARTIFACTS = True
-DEFAULT_OCR_DPI = OCRDpi.MEDIUM
-RUN_END2END = True
+
+# OCR. OCR_MODEL is the vision model used by OcrProviderType.LLM_OCR.
+OCR_PROVIDER = OcrProviderType.LLM_OCR
+OCR_MODEL = LlmModel.OPENAI_GPT_6_LUNA
+OCR_DPI = OCRDpi.MEDIUM
+OCR_MAX_WORKERS = 2
+
+# Translation.
+TRANSLATION_PROVIDER = TranslationProviderType.LITELLM
+TRANSLATION_MODEL = LlmModel.OPENAI_GPT_6_LUNA
+
+# Text2PDF rendering. LETTERING_MODEL decides the visual layout of translated text.
+LETTERING_MODEL = LlmModel.OPENAI_GPT_6_LUNA
+FONTS_DIRECTORY = Path("fonts")
+PRESERVE_STYLE = True
+
+# Run mode: False translates DOCUMENT_NAME, True runs the end-to-end benchmark.
+RUN_END2END = False
+# End-to-end benchmark, used only when RUN_END2END is True.
+END2END_MANIFEST = Path("src/translate_pdf/end2end/samples/suite.json")
+END2END_RESULTS_DIRECTORY = Path("data/end2end")
+# Must match the language of the reference translations in the manifest.
+END2END_FINAL_LANGUAGE = Language.SPANISH
+# None runs every case; otherwise pass names, for example ("digital-facts",).
+END2END_CASES: tuple[str, ...] | None = None
+END2END_REPETITIONS = 1
+END2END_MINIMUM_SCORE = 90
+END2END_MAXIMUM_DROP = 2
 
 
 def main() -> int:
@@ -104,25 +138,13 @@ def _run_end2end(database_config: DatabaseConfig, api_key: str | None) -> int:
         source_language=sdk_config.source_language,
         target_language=sdk_config.target_language,
         end2end=End2EndConfig(
-            manifest=Path("src/translate_pdf/end2end/samples/suite.json"),
-            results_directory=Path("data/end2end"),
-            final_language=TARGET_LANGUAGE,
-            cases=(
-                "digital-facts",
-                "scanned-notice",
-                "dialogue-synonyms",
-                "multipage-report",
-                "japanese-dialogue",
-                "scientific-essay",
-                "manga-vertical",
-                "manhwa-horizontal",
-                "vertical-japanese",
-                "scientific-response-study",
-                "scientific-cohort-study"
-            ),
-            repetitions=1,
-            minimum_score=90,
-            maximum_drop=2,
+            manifest=END2END_MANIFEST,
+            results_directory=END2END_RESULTS_DIRECTORY,
+            final_language=END2END_FINAL_LANGUAGE,
+            cases=END2END_CASES,
+            repetitions=END2END_REPETITIONS,
+            minimum_score=END2END_MINIMUM_SCORE,
+            maximum_drop=END2END_MAXIMUM_DROP,
         ),
     )
     provider = PostgresConnectionProvider(database_config)
@@ -211,25 +233,27 @@ def _run_application(
 
 
 def _build_sdk_config(api_key: str | None) -> SdkConfig:
-    """Build typed SDK settings from the standalone command's constants."""
+    """Build typed SDK settings from the default values above."""
     api_key = api_key or None
     return SdkConfig(
-        ocr_provider=OcrProviderType.RAPIDTESS,
+        ocr_provider=OCR_PROVIDER,
         ocr=OCRConfig(
-            ocr_language=OCRLanguage.SPANISH,
-            ocr_dpi=OCRDpi.MEDIUM,
-            max_workers=2,
-            llm_ocr=LlmOcrConfig(model=LlmModel.OLLAMA_GEMMA4_12B, api_key=api_key),
+            ocr_language=SOURCE_LANGUAGE,
+            ocr_dpi=OCR_DPI,
+            max_workers=OCR_MAX_WORKERS,
+            llm_ocr=LlmOcrConfig(model=OCR_MODEL, api_key=api_key),
         ),
         text2pdf=Text2PdfConfig(
-            preserve_style=True,
-            fonts_directory=Path("fonts"),
-            llm=LlmConfig(model=LlmModel.OPENAI_GPT_6_LUNA, api_key=api_key),
+            preserve_style=PRESERVE_STYLE,
+            fonts_directory=FONTS_DIRECTORY,
+            llm=LlmConfig(model=LETTERING_MODEL, api_key=api_key),
         ),
-        translation_provider=TranslationProviderType.LITELLM,
-        translation=TranslationProviderConfig(model=LlmModel.OPENAI_GPT_6_LUNA, api_key=api_key),
-        source_language="spa",
-        target_language="eng",
+        translation_provider=TRANSLATION_PROVIDER,
+        translation=TranslationProviderConfig(
+            model=TRANSLATION_MODEL, api_key=api_key
+        ),
+        source_language=SOURCE_LANGUAGE,
+        target_language=TARGET_LANGUAGE,
         no_cache=NO_CACHE,
     )
 

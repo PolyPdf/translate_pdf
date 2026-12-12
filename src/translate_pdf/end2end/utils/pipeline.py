@@ -38,7 +38,7 @@ def run_pipeline(
         document_name=case.name,
         input_directory=case.pdf.parent,
         output_directory=output,
-        source_language=case.source_language.value,
+        source_language=case.source_language,
         target_language=config.end2end.final_language,
         ocr=replace(config.ocr, ocr_language=case.source_language),
         no_cache=True,

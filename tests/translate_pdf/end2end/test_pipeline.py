@@ -7,8 +7,8 @@ import pytest
 from translate_pdf.end2end.model.end2end_config import End2EndConfig
 from translate_pdf.end2end.utils import pipeline
 from translate_pdf.end2end.utils.pipeline import run_pipeline
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
 from translate_pdf.shared.config.model.app_config import AppConfig
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.text2pdf.model.rendered_pdf import RenderedPdf
 
 from .helpers import make_case, make_pdf
@@ -96,8 +96,8 @@ def test_pipeline_runs_steps_with_case_language_and_persists_pdf(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls, saved, exports = _setup_pipeline(monkeypatch)
-    case = make_case(tmp_path, source_language=OCRLanguage.ENGLISH)
-    config = AppConfig(end2end=End2EndConfig(final_language="spa"))
+    case = make_case(tmp_path, source_language=Language.ENGLISH)
+    config = AppConfig(end2end=End2EndConfig(final_language=Language.SPANISH))
     log_file = tmp_path / "end2end.log"
     result = run_pipeline(case, config, tmp_path / "steps", 8, tmp_path / "latest.pdf", tmp_path / "run.pdf", log_file)
     assert result.success is True
@@ -105,7 +105,7 @@ def test_pipeline_runs_steps_with_case_language_and_persists_pdf(
     assert result.pdf is not None
     assert result.steps == [{"step": "ocr"}]
     ocr_call = next(call for call in calls if call[0] == "ocr")
-    assert ocr_call[1][1].ocr_language is OCRLanguage.ENGLISH
+    assert ocr_call[1][1].ocr_language is Language.ENGLISH
     assert ocr_call[2]["run_log_path"] == log_file
     translation_call = next(call for call in calls if call[0] == "translate")
     assert translation_call[1][1:] == ("eng", "spa")

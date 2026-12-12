@@ -1,8 +1,17 @@
 # Translate PDF
 
-Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM (Local & Paid models) and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings
+Translate PDF is a Python tool and SDK that translates digital and scanned PDFs. It extracts text using native PDF parsing or OCR, translates it with a local or hosted LLM, and produces a new PDF with the translation lettered into the page layout. OCR results, translations, layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work and reduce token usage.
 
-Cache metadata are persisted in PostgreSQL so a later run can reuse completed work to reduce token usage.
+- The OCR language can be English, Japanese, or Spanish.
+- Input PDFs are limited to 200 MiB and 1,500 pages.
+- The bundled fonts are Montserrat, Noto Sans, Noto Sans JP, and Roboto. Check the output when translating into a script they may not cover.
+
+## Requirements
+
+- Python 3.14 and [uv](https://docs.astral.sh/uv/)
+- PostgreSQL (the included Compose file starts it with Docker)
+- A model supported by LiteLLM: a local one, such as through Ollama, or a hosted one with an API key
+- Tesseract language data, only for the `PYMUPDF4LLM` and `RAPIDTESS` extraction providers
 
 ## Run
 
@@ -10,77 +19,55 @@ From the repository root, prepare the local configuration and start the database
 
 ```shell
 cp .env.example .env
-cp app-config.example.yml app-config.yml
 uv sync
 docker compose up -d
 ```
 
-Edit `app-config.yml` for your PDF and preferred models, then run:
+Set the database passwords in `.env` before the first start. For a hosted model, also set `API_KEY_LLM`.
+
+The `translate-pdf` command is configured in Python, in [`src/translate_pdf/main.py`](src/translate_pdf/main.py):
+
+- `RUN_END2END`: when `True`, the command runs the [benchmark](#end-to-end-benchmarks) instead of translating your document. Set it to `False` to translate.
+- `DOCUMENT_NAME`: the input filename without `.pdf`.
+- `INPUT_DIRECTORY` and `OUTPUT_DIRECTORY`: default to `data/assets/input` and `data/assets/output`.
+- `_build_sdk_config`: extraction provider, models, source and target languages, and PDF appearance.
+
+Put the input PDF in the input directory, then run:
 
 ```shell
 uv run translate-pdf
 ```
 
-The app reads `app-config.yml` from the current directory. Put the input PDF in the configured input directory. The `global.document.name` value should match its filename without `.pdf`. The translated PDF and run reports are written under the configured output directory.
-
-## Adjust the run
-
-Edit `app-config.yml` to change the input, languages, models, or PDF appearance. See the [configuration guide](docs/docs/configuration.md) for `app-config.yml` options and the [LLM provider guide](docs/docs/guides/external-llms.md) for provider setup.
-
-Put database settings and provider credentials in `.env`.
+The translated PDF and run reports are written under the output directory.
 
 ## End-to-end benchmarks
 
-The developer benchmark runs OCR, translation, and PDF rendering on sample documents with reference translations. Set `DEV_MODE=True` in `.env`, start PostgreSQL, and make sure the benchmark database schema is available. To run a specific sample, configure `end2end.cases` in `app-config.yml`. This example selects `digital-facts`; uncomment other cases to include them:
+The developer benchmark runs OCR, translation, and PDF rendering on sample documents with reference translations. The Compose database already includes the benchmark tables.
 
-```yaml
-end2end:
-  cases: [
-    digital-facts,
-    # scanned-notice,
-    # dialogue-synonyms,
-    # multipage-report,
-    # japanese-dialogue,
-    # scientific-essay,
-    # manga-vertical,
-    # manhwa-horizontal,
-    # vertical-japanese,
-    # scientific-response-study,
-    # scientific-cohort-study,
-  ]
-  # Alternative for one PDF: replace the cases list with these settings.
-  # cases: null
-  # file: manga-vertical.pdf
-```
+With `RUN_END2END = True`, `uv run translate-pdf` runs the benchmark with the processing settings from `_build_sdk_config`. Edit `cases`, `repetitions`, and the score thresholds in `_run_end2end` to choose what runs.
 
-Use either `cases` or `file`, not both. Leave both unset or set to `null` to run the full manifest.
-
-Run the benchmark from the repository root:
+To run the full sample manifest with the default settings instead:
 
 ```shell
-uv run python -m translate_pdf.end2end
+uv run --env-file .env python -m translate_pdf.end2end
 ```
 
-Results are written under `data/end2end` by default. See the [end-to-end guide](docs/docs/guides/end-to-end.md) for database setup, configuration, and result details.
+The defaults use RapidOCR and the local `ollama_chat/translategemma:12b` model. Results are written under `data/end2end`.
 
 ## Install as an SDK
 
-From your application project's root, add the latest commit on `main` with uv:
+From your application project's root, install a release tag with uv:
+
+```shell
+uv add git+https://github.com/jnunez2301/translate_pdf --tag v0.3.1
+```
+
+Or follow the latest commit on `main`:
 
 ```shell
 uv add git+https://github.com/jnunez2301/translate_pdf --branch main
 ```
 
-To pin a specific release, install its Git tag instead:
+uv records the selected commit in `uv.lock`. To update a project that follows `main`, run `uv lock --upgrade-package translate-pdf`.
 
-```shell
-uv add git+https://github.com/jnunez2301/translate_pdf --tag v0.1.0
-```
-
-Replace `v0.1.0` with any tag published in the repository. The current checkout has no tags yet, so the example works after a release tag is created and pushed. Tags should match the package version in `pyproject.toml`. uv records the selected commit in `uv.lock`; to update a project already using the `main` branch, run `uv lock --upgrade-package translate-pdf`.
-
-See the [SDK guide](docs/docs/sdk/index.md) for how to use the processing steps from Python.
-
-## More documentation
-
-To preview the documentation site, run `npm install` and `npm run start` from `docs/` (Node.js 20 or newer).
+See the [SDK guide](https://github.com/Translafolio/translate_pdf_docs/blob/main/docs/sdk/sdk.md) for how to use it from Python, including database setup.

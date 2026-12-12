@@ -801,3 +801,26 @@ def test_lettering_anchors_redaction_and_insertion_helpers(
     assert inserted[0][1]["compact"] is True
     assert inserted[0][1]["block_anchor"] == pymupdf.Point(50, 25)
     document.close()
+
+
+def test_layout_refinement_prefers_native_source_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, translated = _pages("hello")
+    native = [_placement(bold=True)]
+    monkeypatch.setattr(
+        visual_lettering, "align_native_source_bounds", lambda *args: native
+    )
+    with pymupdf.open() as document:
+        result = visual_lettering._refine_page_layout(
+            document.new_page(width=200, height=100),
+            source,
+            translated,
+            [_placement()],
+            Text2PdfConfig(),
+            (_font(),),
+            "visual",
+            original_rotation=0,
+        )
+
+    assert result == (native, "native_source_bounds", {})

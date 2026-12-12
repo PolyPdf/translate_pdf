@@ -6,7 +6,7 @@ from translate_pdf.ocr2pdf.model.llm_ocr_response_error import LlmOcrResponseErr
 from translate_pdf.ocr2pdf.model.metadata import BoundingBox, PageMetadata, TextMetadata
 from translate_pdf.ocr2pdf.model.ocr_config import OCRConfig
 from translate_pdf.ocr2pdf.model.ocr_dpi import OCRDpi
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.shared.litellm.utils import api_key, token_usage
 from translate_pdf.shared.litellm.utils.payload import compact_json
@@ -39,7 +39,7 @@ def test_configuration_models_validate_options_and_derive_settings() -> None:
         with pytest.raises(ValueError):
             LlmConfig(**kwargs)
     defaults = OCRConfig()
-    assert defaults.ocr_language is OCRLanguage.JAPANESE
+    assert defaults.ocr_language is Language.JAPANESE
     assert defaults.ocr_dpi is OCRDpi.MEDIUM
     for kwargs, error in (
         ({"ocr_language": "eng"}, TypeError),

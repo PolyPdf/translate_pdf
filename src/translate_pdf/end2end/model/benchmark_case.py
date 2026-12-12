@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 
 from .reference_page import ReferencePage
 
@@ -22,7 +22,7 @@ type SampleStyle = Literal[
 class BenchmarkCase:
     name: str
     pdf: Path
-    source_language: OCRLanguage
+    source_language: Language
     pages: tuple[ReferencePage, ...]
     synonyms: tuple[tuple[str, ...], ...] = ()
     style: SampleStyle = "text"

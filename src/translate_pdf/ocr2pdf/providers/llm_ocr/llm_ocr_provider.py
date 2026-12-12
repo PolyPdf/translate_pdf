@@ -92,7 +92,7 @@ class LlmOcrProvider(OcrProvider):
         try:
             metadata = self._read_image(
                 image_url,
-                ocr_config.ocr_language.value,
+                ocr_config.ocr_language.ocr_code,
                 bounding_box,
                 page_number,
             )

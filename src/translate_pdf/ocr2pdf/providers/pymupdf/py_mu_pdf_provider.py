@@ -62,7 +62,7 @@ class PyMuPDFProvider(PyMuPDFPageProvider):
         )
         try:
             ocr_text_page = page.get_textpage_ocr(
-                language=ocr_config.ocr_language.value,
+                language=ocr_config.ocr_language.ocr_code,
                 dpi=ocr_config.ocr_dpi.value,
                 full=True,
             )

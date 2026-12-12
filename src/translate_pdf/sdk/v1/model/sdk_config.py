@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from translate_pdf.ocr2pdf.model.ocr_config import OCRConfig
 from translate_pdf.ocr2pdf.model.ocr_provider_type import OcrProviderType
 from translate_pdf.shared.config.model.constant import DEFAULT_TARGET_LANGUAGE
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.text2pdf.model.text2pdf_config import Text2PdfConfig
 from translate_pdf.translate.model.translation_provider_config import (
     TranslationProviderConfig,
@@ -24,8 +25,8 @@ class SdkConfig:
         text2pdf: Rendering and optional visual model settings.
         translation_provider: Translation backend selection.
         translation: Translation model, endpoint, limits, and credential.
-        source_language: Optional ISO 639-3 source language override.
-        target_language: ISO 639-3 destination language.
+        source_language: Optional source language; defaults to the OCR language.
+        target_language: Destination language.
         no_cache: Whether reusable OCR, translation, and PDF entries are bypassed.
     """
 
@@ -36,8 +37,8 @@ class SdkConfig:
     translation: TranslationProviderConfig = field(
         default_factory=TranslationProviderConfig
     )
-    source_language: str | None = None
-    target_language: str = DEFAULT_TARGET_LANGUAGE
+    source_language: Language | None = None
+    target_language: Language = DEFAULT_TARGET_LANGUAGE
     no_cache: bool = False
 
     def __post_init__(self) -> None:
@@ -52,9 +53,11 @@ class SdkConfig:
             raise TypeError("translation_provider must be a TranslationProviderType")
         if not isinstance(self.translation, TranslationProviderConfig):
             raise TypeError("translation must be a TranslationProviderConfig")
-        if self.source_language is not None and not self.source_language.strip():
-            raise ValueError("source_language must be non-empty or null")
-        if not self.target_language.strip():
-            raise ValueError("target_language must be non-empty")
+        if self.source_language is not None and not isinstance(
+            self.source_language, Language
+        ):
+            raise TypeError("source_language must be a Language or None")
+        if not isinstance(self.target_language, Language):
+            raise TypeError("target_language must be a Language")
         if not isinstance(self.no_cache, bool):
             raise TypeError("no_cache must be a boolean")

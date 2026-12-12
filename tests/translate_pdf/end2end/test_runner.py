@@ -12,8 +12,8 @@ from translate_pdf.end2end.model.pipeline_result import PipelineResult
 from translate_pdf.end2end.model.reference_page import ReferencePage
 from translate_pdf.end2end.runner import run_suite
 from translate_pdf.end2end.utils.exports import export_report as write_report
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
 from translate_pdf.shared.config.model.app_config import AppConfig
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.text2pdf.model.rendered_pdf import RenderedPdf
 
@@ -164,7 +164,7 @@ def test_run_suite_runs_a_configured_batch_and_exports_all_outputs(
     assert report["passed"] is True
     assert report["attempts"] == 4
     assert report["settings"]["final_language"] == "spa"
-    assert report["settings"]["case_overrides"]["alpha"]["source_language"] == OCRLanguage.ENGLISH.value
+    assert report["settings"]["case_overrides"]["alpha"]["source_language"] == Language.ENGLISH.value
     assert len(observations.finished_attempts) == 4
     assert observations.suites[0][1] == "PASSED"
     assert observations.comparisons[0][0] == 20
@@ -181,7 +181,7 @@ def test_run_suite_runs_a_configured_batch_and_exports_all_outputs(
 def test_run_suite_uses_explicit_overrides_absolute_paths_and_baseline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    case = make_case(tmp_path / "input", source_language=OCRLanguage.JAPANESE)
+    case = make_case(tmp_path / "input", source_language=Language.JAPANESE)
     observations = _install_runner_mocks(monkeypatch, [case], pipeline_pdf=make_pdf(("translated",)))
     config = _config(tmp_path / "configured-results", repetitions=2, baseline=5)
     baseline = {
