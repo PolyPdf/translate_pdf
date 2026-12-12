@@ -10,8 +10,6 @@ from pathlib import Path
 import psycopg2
 from dotenv import dotenv_values
 
-from translate_pdf.end2end.model.end2end_config import End2EndConfig
-from translate_pdf.end2end.runner import run_suite
 from translate_pdf.ocr2pdf.model.llm_ocr_config import LlmOcrConfig
 from translate_pdf.sdk.v1 import (
     DatabaseConfig,
@@ -31,6 +29,7 @@ from translate_pdf.shared.config.model.constant import (
     DATABASE_CONNECTION_MAX_RETRIES,
     PROJECT_ROOT,
 )
+from translate_pdf.shared.config.model.end2end_config import End2EndConfig
 from translate_pdf.shared.database.utils.connection_provider import (
     PostgresConnectionProvider,
 )
@@ -57,7 +56,7 @@ from translate_pdf.text2pdf.utils.final_pdf_cache import (
 logger = logging.getLogger("translate_pdf.main")
 
 # Input document: INPUT_DIRECTORY / "<DOCUMENT_NAME>.pdf".
-DOCUMENT_NAME = "DOCUMENT_NAME_1"
+DOCUMENT_NAME = "DOCUMENT_NAME"
 INPUT_DIRECTORY = Path("data/assets/input")
 OUTPUT_DIRECTORY = Path("data/assets/output")
 
@@ -123,6 +122,9 @@ def main() -> int:
 
 def _run_end2end(database_config: DatabaseConfig, api_key: str | None) -> int:
     """Run the sample suite with the same processing settings as the application."""
+    # The benchmark package is not shipped in the wheel, so import it only here.
+    from translate_pdf.end2end.runner import run_suite
+
     sdk_config = _build_sdk_config(api_key)
     config = AppConfig(
         document_name=DOCUMENT_NAME,

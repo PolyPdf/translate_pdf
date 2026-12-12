@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypedDict
 
 from ...shared.litellm.model.token_usage import TokenUsage
@@ -39,6 +39,9 @@ class Ocr2PdfMetadata:
     artifacts: list[str]
     token_usage: TokenUsage
     data: list[PageMetadata]
+    # Pages this run judged not good enough to translate. Kept with the run because
+    # the shared page rows can be overwritten by concurrent runs.
+    low_confidence_pages: list[int] = field(default_factory=list)
 
 
 class TextSpan(TypedDict):

@@ -23,6 +23,7 @@ def write_step_reports(
     error_list: list[str],
     token_usage: TokenUsage,
     write_artifacts: bool = True,
+    low_confidence_pages: list[int] | None = None,
 ) -> Ocr2PdfMetadata:
     artifact_paths = [input_file] if write_artifacts else []
     if write_artifacts and output_file.is_file():
@@ -41,6 +42,7 @@ def write_step_reports(
         error_list,
         token_usage,
         write_artifact=write_artifacts,
+        low_confidence_pages=low_confidence_pages,
     )
     step_artifacts = [*artifact_paths, step_path] if write_artifacts else []
     step: StepRun = {

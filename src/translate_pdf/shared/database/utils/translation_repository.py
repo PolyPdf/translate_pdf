@@ -7,7 +7,6 @@ from typing import cast
 from ....ocr2pdf.model.metadata import PageMetadata
 from ....translate.model.metadata import TranslatedPageMetadata
 from ...config.database import open_connection
-from ...model.extraction_quality import ExtractionQuality
 from ...model.processing_status import ProcessingStatus
 from ...model.translation import Translation, TranslationSpan
 from ..model.translation_key import TranslationKey
@@ -39,7 +38,7 @@ def get_translation_page_sources(document_id: int) -> dict[int, TranslationPageS
     with open_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT id, page_number, extraction_status, quality_status
+            SELECT id, page_number
             FROM document_pages
             WHERE document_id = %s
             ORDER BY page_number
@@ -50,8 +49,6 @@ def get_translation_page_sources(document_id: int) -> dict[int, TranslationPageS
             int(row[1]): TranslationPageSource(
                 id=int(row[0]),
                 page_number=int(row[1]),
-                extraction_status=ProcessingStatus(str(row[2])),
-                quality_status=ExtractionQuality(str(row[3])),
             )
             for row in cursor.fetchall()
         }

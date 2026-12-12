@@ -26,8 +26,6 @@ from ..shared.database.utils.translation_repository import (
 )
 from ..shared.litellm.utils.payload import compact_json
 from ..shared.litellm.utils.token_usage import TokenUsageCollector, track_token_usage
-from ..shared.model.extraction_quality import ExtractionQuality
-from ..shared.model.processing_status import ProcessingStatus
 from .model.constant import (
     CONTEXT_SAFETY_TOKENS,
     DEFAULT_TRANSLATION_MODEL,
@@ -630,6 +628,8 @@ def _validate_translation_sources(
     ocr_step: Ocr2PdfMetadata,
     page_sources: dict[int, TranslationPageSource],
 ) -> None:
+    if not ocr_step.success:
+        raise ValueError("OCR run did not succeed and cannot be translated")
     missing_pages = [page.page for page in ocr_step.data if page.page not in page_sources]
     if missing_pages:
         raise RuntimeError(
@@ -639,8 +639,7 @@ def _validate_translation_sources(
     ineligible_pages = [
         page.page
         for page in ocr_step.data
-        if page_sources[page.page].extraction_status is not ProcessingStatus.COMPLETED
-        or page_sources[page.page].quality_status is not ExtractionQuality.PASSED
+        if page.page in ocr_step.low_confidence_pages
     ]
     if ineligible_pages:
         raise ValueError(

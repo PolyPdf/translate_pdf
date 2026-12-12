@@ -31,6 +31,7 @@ OCR_JSON: dict[str, object] = {
     "errorList": [],
     "artifacts": ["file.pdf"],
     "tokenUsage": empty_token_usage(),
+    "lowConfidencePages": [],
     "data": [
         {
             "page": 1,
@@ -111,6 +112,7 @@ def test_ocr_metadata_rejects_malformed_values() -> None:
         {**OCR_JSON, "data": None},
         {**OCR_JSON, "artifacts": [1]},
         {**OCR_JSON, "errorList": [1]},
+        {**OCR_JSON, "lowConfidencePages": None},
         {**OCR_JSON, "documentId": True},
         {**OCR_JSON, "ocr_provider": 1},
         {**OCR_JSON, "durationSeconds": True},

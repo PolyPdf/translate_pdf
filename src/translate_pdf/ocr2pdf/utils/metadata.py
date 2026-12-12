@@ -58,6 +58,7 @@ def write_ocr_metadata(
     error_list: list[str],
     token_usage: TokenUsage,
     write_artifact: bool = True,
+    low_confidence_pages: list[int] | None = None,
 ) -> tuple[Path, Ocr2PdfMetadata]:
     json_path = run_path / STEP_FILE_NAME
     artifacts = [path.as_posix() for path in artifact_paths]
@@ -75,6 +76,7 @@ def write_ocr_metadata(
         artifacts=artifacts,
         token_usage=token_usage,
         data=metadata,
+        low_confidence_pages=low_confidence_pages or [],
     )
     if write_artifact:
         json_path.write_text(
@@ -110,6 +112,7 @@ def serialize_ocr_metadata(metadata: Ocr2PdfMetadata) -> dict[str, object]:
         "errorList": metadata.error_list,
         "artifacts": metadata.artifacts,
         "tokenUsage": metadata.token_usage,
+        "lowConfidencePages": metadata.low_confidence_pages,
         "data": [
             {
                 "page": page.page,
@@ -125,6 +128,7 @@ def deserialize_ocr_metadata(value: object, run_id: int) -> Ocr2PdfMetadata:
     raw_pages = data.get("data")
     raw_artifacts = data.get("artifacts")
     raw_errors = data.get("errorList")
+    raw_low_confidence = data.get("lowConfidencePages")
     if not isinstance(raw_pages, list):
         raise TypeError("Stored OCR run has an invalid page list")
     if not isinstance(raw_artifacts, list) or not all(
@@ -135,6 +139,8 @@ def deserialize_ocr_metadata(value: object, run_id: int) -> Ocr2PdfMetadata:
         isinstance(error, str) for error in raw_errors
     ):
         raise TypeError("Stored OCR run has an invalid error list")
+    if not isinstance(raw_low_confidence, list):
+        raise TypeError("Stored OCR run has an invalid low-confidence page list")
     return Ocr2PdfMetadata(
         run_id=run_id,
         document_id=_as_int(data.get("documentId")),
@@ -147,6 +153,7 @@ def deserialize_ocr_metadata(value: object, run_id: int) -> Ocr2PdfMetadata:
         artifacts=cast(list[str], raw_artifacts),
         token_usage=parse_token_usage(data.get("tokenUsage")),
         data=[_deserialize_page(page) for page in raw_pages],
+        low_confidence_pages=[_as_int(page) for page in raw_low_confidence],
     )
 
 

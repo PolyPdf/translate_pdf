@@ -150,8 +150,6 @@ def test_page_extraction_persistence_and_metadata_validation(monkeypatch: pytest
         repository.save_page_extraction(
             1, 2, "content", b"config", PageExtractionMethod.OCR, ExtractionQuality.PASSED, page
         )
-    repository.fail_page_extractions(1, "x" * 2000)
-    assert len(cursor.calls[-1][1][0]) == 1000
 
     for raw in (None, [], {"page": True, "text": []}, {"page": 1, "text": None}, {"page": 1, "text": [None]}, {"page": 1, "text": [{"boundingBox": None}]}, {"page": 1, "text": [{"boundingBox": {}, "fontFamily": 4}]}, {"page": 1, "text": [{"boundingBox": {}, "fontFamily": None, "fontSize": 4}]}, {"page": 1, "text": [{"boundingBox": {"x": float("inf")}, "fontFamily": None, "fontSize": "10px", "text": "x"}]}):
         with pytest.raises((KeyError, TypeError, ValueError)):

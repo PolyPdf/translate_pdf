@@ -17,6 +17,8 @@
 - Put core schema changes in `01_schema.sql`, required seed data in `03_data.sql`, and end-to-end-only objects in `04_end2end.sql`. Do not add separate numbered migration files.
 - Keep seed inserts out of `01_schema.sql` and create the schema before inserting seed data.
 - Treat these scripts as fresh-database bootstrap files executed in filename order by PostgreSQL Compose initialization; they do not upgrade existing databases.
+- Any change to a SQL file under `database/` must also update `database/setup_server.sql` in the same task. It is the
+  manual-setup copy of these scripts and Compose does not execute it.
 
 ## Persistence and artifacts
 

@@ -59,7 +59,7 @@ def test_main_loads_dotenv_settings_and_runs_application(
         suites.append(config)
         return {"passed": passed}
 
-    monkeypatch.setattr(application, "run_suite", run_samples)
+    monkeypatch.setattr("translate_pdf.end2end.runner.run_suite", run_samples)
 
     assert application.main() == expected
     assert calls == ([] if run_end2end else [(database, "model-key")])

@@ -1,6 +1,6 @@
 [project]
 name = "translate-pdf"
-version = "0.3.2"
+version = "1.0.0"
 description = "Translate PDF extracts text from digital and scanned PDFs, translates it with a configured LLM, and writes a translated PDF with visual lettering. OCR, translations, page layout decisions, run settings, and cache metadata are persisted in PostgreSQL so a later run can reuse completed work."
 readme = "README.md"
 authors = [
