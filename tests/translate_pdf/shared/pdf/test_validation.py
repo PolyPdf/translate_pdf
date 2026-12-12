@@ -7,6 +7,7 @@ import pymupdf
 import pytest
 
 from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
+from translate_pdf.shared.pdf.utils import validation
 from translate_pdf.shared.pdf.utils.validation import validate_pdf
 
 
@@ -49,6 +50,18 @@ def test_rejects_directory_with_pdf_extension(tmp_path: Path) -> None:
 
     with pytest.raises(PdfValidationError, match="must be a regular file"):
         validate_pdf(directory)
+
+
+def test_rejects_oversized_pdf_before_opening_parser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "oversized.pdf"
+    source.write_bytes(b"12345")
+    monkeypatch.setattr(validation, "MAX_PDF_SIZE_BYTES", 4)
+    monkeypatch.setattr(pymupdf, "open", lambda _: pytest.fail("opened oversized input"))
+
+    with pytest.raises(PdfValidationError, match="size limit"):
+        validate_pdf(source)
 
 
 def test_rejects_extra_data_after_pdf_end_marker(
@@ -127,6 +140,21 @@ def test_rejects_invalid_parser_document(
 
     with pytest.raises(PdfValidationError, match=message):
         validate_pdf(source)
+
+
+def test_rejects_pdf_over_page_limit_before_loading_pages(
+    tmp_path: Path,
+    pdf_content: bytes,
+    parser_document: MagicMock,
+) -> None:
+    source = tmp_path / "too-many-pages.pdf"
+    source.write_bytes(pdf_content)
+    parser_document.page_count = validation.MAX_PDF_PAGE_COUNT + 1
+
+    with pytest.raises(PdfValidationError, match="1500 page limit"):
+        validate_pdf(source)
+
+    parser_document.load_page.assert_not_called()
 
 
 @pytest.mark.parametrize("rect", [pymupdf.Rect(), pymupdf.INFINITE_RECT()])

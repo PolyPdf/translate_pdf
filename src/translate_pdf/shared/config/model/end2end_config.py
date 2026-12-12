@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+from ...language.model.language import Language
 from ...litellm.model.llm_config import LlmConfig
 from .constant import DEFAULT_END2END_MANIFEST, DEFAULT_END2END_RESULTS_DIRECTORY
 
@@ -10,7 +11,7 @@ from .constant import DEFAULT_END2END_MANIFEST, DEFAULT_END2END_RESULTS_DIRECTOR
 class End2EndConfig:
     manifest: Path = DEFAULT_END2END_MANIFEST
     results_directory: Path = DEFAULT_END2END_RESULTS_DIRECTORY
-    final_language: str = "spa"
+    final_language: Language = Language.SPANISH
     file: str | None = None
     cases: tuple[str, ...] | None = None
     repetitions: int = 3
@@ -42,13 +43,8 @@ class End2EndConfig:
 
 
 def _validate_final_language(value: object) -> None:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-        or value != value.strip()
-        or not value.isascii()
-    ):
-        raise ValueError("end2end.final_language must be a non-empty ASCII tag")
+    if not isinstance(value, Language):
+        raise TypeError("end2end.final_language must be a Language member")
 
 
 def _validate_repetitions(value: object) -> None:

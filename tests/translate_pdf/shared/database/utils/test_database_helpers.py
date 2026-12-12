@@ -253,7 +253,7 @@ def test_translation_repository_success_and_invalid_cache(monkeypatch: pytest.Mo
     cursor.one = None
     with pytest.raises(ValueError):
         translation_repository.get_target_language_id("fr")
-    cursor.many = [(1, 1, "COMPLETED", "PASSED")]
+    cursor.many = [(1, 1)]
     sources = translation_repository.get_translation_page_sources(1)
     assert sources[1].page_number == 1
     cursor.one = None

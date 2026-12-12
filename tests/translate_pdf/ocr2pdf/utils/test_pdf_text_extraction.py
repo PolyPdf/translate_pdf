@@ -1,7 +1,6 @@
 from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 
-import psycopg2
 import pytest
 
 from translate_pdf.ocr2pdf.model.llm_ocr_response_error import LlmOcrResponseError
@@ -112,7 +111,6 @@ def _run(
     monkeypatch.setattr(extraction, "load_cached_pages", lambda *_: cached or {})
     monkeypatch.setattr(extraction, "begin_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "save_page_extraction", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "write_step_reports", lambda *args, **kwargs: _metadata())
     return extraction.process_pdf_text_extraction(
         tmp_path / "input.pdf",
@@ -195,7 +193,6 @@ def test_no_cache_skips_database_read_and_can_skip_artifacts(
     monkeypatch.setattr(extraction, "get_pdf_page_count", lambda _: 1)
     monkeypatch.setattr(extraction, "begin_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "save_page_extraction", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "write_step_reports", lambda *args, **kwargs: _metadata())
     provider = FakeOcrProvider([_result(1, "native")], 1)
 
@@ -231,7 +228,6 @@ def test_records_failure_details_and_reraises(
     monkeypatch.setattr(extraction, "load_cached_pages", lambda *_: {})
     monkeypatch.setattr(extraction, "begin_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "save_page_extraction", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: None)
     reports: list[dict[str, object]] = []
     monkeypatch.setattr(
         extraction,
@@ -255,15 +251,13 @@ def test_records_failure_details_and_reraises(
     assert (tmp_path / "output.txt").is_file()
 
 
-def test_database_failure_recording_error_is_swallowed(
+def test_missing_pages_fail_the_extraction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     provider = FakeOcrProvider([], 1)
     monkeypatch.setattr(extraction, "load_cached_pages", lambda *_: {})
     monkeypatch.setattr(extraction, "begin_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "save_page_extraction", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: (_ for _ in ()).throw(psycopg2.Error()))
     monkeypatch.setattr(extraction, "write_step_reports", lambda *args, **kwargs: _metadata())
 
     with pytest.raises(RuntimeError, match="did not produce all"):
@@ -287,7 +281,6 @@ def test_unexpected_page_number_is_rejected(
     monkeypatch.setattr(extraction, "load_cached_pages", lambda *_: {})
     monkeypatch.setattr(extraction, "begin_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "save_page_extraction", lambda *_: None)
-    monkeypatch.setattr(extraction, "fail_page_extractions", lambda *_: None)
     monkeypatch.setattr(extraction, "write_step_reports", lambda *args, **kwargs: _metadata())
 
     with pytest.raises(ValueError, match="unexpected or repeated"):

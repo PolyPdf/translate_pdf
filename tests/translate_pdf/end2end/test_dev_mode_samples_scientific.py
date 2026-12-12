@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from translate_pdf.end2end.model.benchmark_case import SampleStyle
-from translate_pdf.end2end.utils import dev_mode, sample_artwork, samples
+from translate_pdf.end2end.utils import sample_artwork, samples
 from translate_pdf.end2end.utils.samples import (
     _comic,
     _illustrated_comic,
@@ -21,17 +21,6 @@ from translate_pdf.end2end.utils.scientific_papers import (
 )
 
 from .helpers import make_case
-
-
-def test_dev_mode_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DEV_MODE", raising=False)
-    with pytest.raises(dev_mode.End2EndSetupError):
-        dev_mode.require_dev_mode()
-    monkeypatch.setenv("DEV_MODE", "TrUe")
-    dev_mode.require_dev_mode()
-    monkeypatch.setenv("DEV_MODE", "1")
-    with pytest.raises(dev_mode.End2EndSetupError):
-        dev_mode.require_dev_mode()
 
 
 def test_artwork_database_round_trip_and_integrity(monkeypatch: pytest.MonkeyPatch) -> None:

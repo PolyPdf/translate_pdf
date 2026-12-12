@@ -1,6 +1,4 @@
--- Create benchmark-only tables and privileges when developer mode is enabled.
-\getenv end2end_enabled DEV_MODE
-\if :end2end_enabled
+-- Create benchmark tables and privileges during every database bootstrap.
 \getenv app_user APP_USER
 
 BEGIN;
@@ -65,4 +63,3 @@ GRANT USAGE, SELECT ON SEQUENCE end2end_cases_id_seq, end2end_suites_id_seq,
     end2end_attempts_id_seq TO :"app_user";
 
 COMMIT;
-\endif

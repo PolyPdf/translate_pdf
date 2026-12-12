@@ -14,6 +14,7 @@ from translate_pdf.shared.config.model.end2end_config import (
     _validate_final_language,
     _validate_repetitions,
 )
+from translate_pdf.shared.language.model.language import Language
 
 
 def test_end2end_config_defaults_and_valid_overrides() -> None:
@@ -23,18 +24,18 @@ def test_end2end_config_defaults_and_valid_overrides() -> None:
     assert defaults.minimum_score == 90
     assert defaults.manifest.is_absolute()
     assert defaults.results_directory == PROJECT_ROOT / "data" / "end2end"
-    configured = End2EndConfig(final_language="fr", file="a.pdf")
-    assert configured.final_language == "fr"
+    configured = End2EndConfig(final_language=Language.FRENCH, file="a.pdf")
+    assert configured.final_language is Language.FRENCH
 
 
-@pytest.mark.parametrize("language", ["", " ", " spa", "spa ", "español"])
+@pytest.mark.parametrize("language", ["", "spa", "Spanish"])
 def test_end2end_config_rejects_invalid_final_language(language: str) -> None:
-    with pytest.raises(ValueError, match="final_language"):
+    with pytest.raises(TypeError, match="final_language"):
         End2EndConfig(final_language=language)
 
 
 def test_end2end_config_rejects_non_string_final_language() -> None:
-    with pytest.raises(ValueError, match="final_language"):
+    with pytest.raises(TypeError, match="final_language"):
         _validate_final_language(None)
 
 

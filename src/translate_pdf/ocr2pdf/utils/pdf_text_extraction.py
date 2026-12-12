@@ -5,12 +5,9 @@ from pathlib import Path
 from time import perf_counter
 from typing import BinaryIO
 
-import psycopg2
-
 from ...shared.database.model.cached_page import CachedPage
 from ...shared.database.utils.document_repository import (
     begin_page_extractions,
-    fail_page_extractions,
     get_pdf_page_count,
     load_cached_pages,
     save_page_extraction,
@@ -106,6 +103,7 @@ def process_pdf_text_extraction(
     page_metadata_by_number: dict[int, PageMetadata] = {}
     page_content_by_number: dict[int, str] = {}
     token_usage = TokenUsageCollector()
+    low_confidence_pages: list[int] = []
     ocr_attempted = False
     logger.info(
         "PDF text extraction started input: %s output: %s",
@@ -172,6 +170,8 @@ def process_pdf_text_extraction(
                     len(page_content_by_number) + 1,
                     page_count,
                 )
+                if result.native_fallback:
+                    low_confidence_pages.append(result.page_number)
                 page_content_by_number[result.page_number] = result.text
                 page_metadata_by_number[result.page_number] = metadata
                 remaining_page_numbers.remove(result.page_number)
@@ -219,6 +219,7 @@ def process_pdf_text_extraction(
         error_list=[],
         token_usage=token_usage.snapshot(),
         write_artifacts=write_artifacts,
+        low_confidence_pages=sorted(low_confidence_pages),
     )
 
 
@@ -347,13 +348,6 @@ def _write_extraction_failure(
     error_detail = (
         str(error) if isinstance(error, LlmOcrResponseError) else type(error).__name__
     )
-    try:
-        fail_page_extractions(document_id, error_detail)
-    except psycopg2.Error as persistence_error:
-        logger.exception(
-            "Failed to store OCR page failure error_type: %s",
-            type(persistence_error).__name__,
-        )
     if write_artifacts and page_content_by_number:
         _write_available_pages(output_file, page_content_by_number)
     duration_seconds = perf_counter() - started_at

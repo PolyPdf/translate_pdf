@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,8 +18,6 @@ from translate_pdf.shared.database.model.translation_page_source import (
 from translate_pdf.shared.litellm.utils.token_usage import (
     empty_token_usage,
 )
-from translate_pdf.shared.model.extraction_quality import ExtractionQuality
-from translate_pdf.shared.model.processing_status import ProcessingStatus
 from translate_pdf.shared.model.translation import TranslationSpan
 from translate_pdf.translate import translate as translate_module
 from translate_pdf.translate.model.constant import CONTEXT_SAFETY_TOKENS
@@ -393,7 +392,7 @@ def _ocr_metadata(page: PageMetadata | None = None) -> Ocr2PdfMetadata:
 
 
 def _source() -> TranslationPageSource:
-    return TranslationPageSource(2, 1, ProcessingStatus.COMPLETED, ExtractionQuality.PASSED)
+    return TranslationPageSource(2, 1)
 
 
 def _result(
@@ -494,25 +493,29 @@ def test_run_translate_step_reuses_complete_cached_translation(
 
 
 @pytest.mark.parametrize(
-    ("page_sources", "expected_error"),
+    ("page_sources", "success", "low_confidence_pages", "expected_error"),
     [
-        ({}, RuntimeError),
-        ({1: TranslationPageSource(2, 1, ProcessingStatus.FAILED, ExtractionQuality.PASSED)}, ValueError),
-        ({1: TranslationPageSource(2, 1, ProcessingStatus.COMPLETED, ExtractionQuality.LOW_CONFIDENCE)}, ValueError),
+        ({}, True, [], RuntimeError),
+        ({1: TranslationPageSource(2, 1)}, False, [], ValueError),
+        ({1: TranslationPageSource(2, 1)}, True, [1], ValueError),
     ],
 )
 def test_run_translate_step_rejects_missing_or_ineligible_ocr_pages(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     page_sources: dict[int, TranslationPageSource],
+    success: bool,
+    low_confidence_pages: list[int],
     expected_error: type[Exception],
 ) -> None:
-    _patch_run(
-        monkeypatch,
-        tmp_path,
-        page=_page("one", page_number=1),
-        source=_source(),
+    page = _page("one", page_number=1)
+    _patch_run(monkeypatch, tmp_path, page=page, source=_source())
+    ocr_step = replace(
+        _ocr_metadata(page),
+        success=success,
+        low_confidence_pages=low_confidence_pages,
     )
+    monkeypatch.setattr(translate_module, "deserialize_ocr_metadata", lambda value, run_id: ocr_step)
     monkeypatch.setattr(translate_module, "get_translation_page_sources", lambda _: page_sources)
     provider = FakeProvider()
 

@@ -19,6 +19,11 @@ from translate_pdf.shared.database.utils.connection_scope import use_connection_
 from translate_pdf.shared.database.utils.text2pdf_repository import save_cached_pdf
 from translate_pdf.shared.file_context.model.file_context import FileContext
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
+from translate_pdf.shared.pdf.model.constant import (
+    MAX_PDF_SIZE_BYTES,
+    MAX_PDF_SIZE_MIB,
+)
+from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
 from translate_pdf.shared.pdf.utils.validation import validate_pdf
 from translate_pdf.text2pdf.model.rendered_pdf import RenderedPdf
 from translate_pdf.text2pdf.text2pdf import run_text2pdf_step
@@ -177,6 +182,10 @@ class TranslationSDK:
             if file_name is not None:
                 raise ValueError("file_name is only used when source_pdf is bytes")
             return source_pdf.resolve()
+        if len(source_pdf) > MAX_PDF_SIZE_BYTES:
+            raise PdfValidationError(
+                f"Input PDF exceeds the {MAX_PDF_SIZE_MIB} MiB size limit"
+            )
         input_name = Path(file_name or "document.pdf").name
         if not input_name or not input_name.casefold().endswith(".pdf"):
             raise ValueError("file_name must end with .pdf")

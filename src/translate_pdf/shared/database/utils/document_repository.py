@@ -177,6 +177,11 @@ def begin_page_extractions(
     page_numbers: list[int],
     extraction_config_sha256: bytes,
 ) -> None:
+    """Register pages without altering what another run already stored.
+
+    Only save_page_extraction changes a row's content, and it writes the content
+    and its extraction config together.
+    """
     if not page_numbers:
         return
     with open_connection() as connection, connection.cursor() as cursor:
@@ -194,17 +199,7 @@ def begin_page_extractions(
             SELECT %s, page_number, 'PROCESSING', 'UNKNOWN', %s, 1, CURRENT_TIMESTAMP
             FROM unnest(%s::integer[]) AS requested(page_number)
             ON CONFLICT (document_id, page_number) DO UPDATE SET
-                page_content = NULL,
-                content_sha256 = NULL,
-                extraction_method = NULL,
-                page_metadata = NULL,
-                extraction_config_sha256 = EXCLUDED.extraction_config_sha256,
-                extraction_status = 'PROCESSING',
-                quality_status = 'UNKNOWN',
-                error_message = NULL,
-                attempts = document_pages.attempts + 1,
-                started_at = CURRENT_TIMESTAMP,
-                extracted_at = NULL
+                attempts = document_pages.attempts + 1
             """,
             (document_id, extraction_config_sha256, page_numbers),
         )
@@ -249,24 +244,6 @@ def save_page_extraction(
         )
         if cursor.rowcount != 1:
             raise RuntimeError("OCR page was not registered before saving")
-
-
-def fail_page_extractions(
-    document_id: int,
-    error_type: str,
-) -> None:
-    with open_connection() as connection, connection.cursor() as cursor:
-        cursor.execute(
-            """
-            UPDATE document_pages
-            SET extraction_status = 'FAILED',
-                quality_status = 'FAILED',
-                error_message = %s
-            WHERE document_id = %s
-              AND extraction_status = 'PROCESSING'
-            """,
-            (error_type[:1000], document_id),
-        )
 
 
 def _document_from_row(row: object) -> Document:

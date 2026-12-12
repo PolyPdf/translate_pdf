@@ -4,15 +4,12 @@ from translate_pdf.shared.config.model.app_config import AppConfig
 from translate_pdf.shared.logging.utils.logging_config import configure_logging
 
 from .model.setup_error import End2EndSetupError
-from .utils.dev_mode import require_dev_mode
 
 
 def main() -> int:
     configure_logging()
     try:
-        require_dev_mode()
         config = AppConfig.defaults()
-        require_dev_mode()
         from .runner import run_suite
 
         report = run_suite(config)

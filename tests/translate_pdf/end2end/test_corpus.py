@@ -8,7 +8,7 @@ from translate_pdf.end2end.utils.corpus import (
     select_cases,
     text,
 )
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 
 from .helpers import make_case, manifest_case, write_manifest
 
@@ -35,7 +35,7 @@ def test_load_case_and_select_aliases_and_definition(tmp_path) -> None:
     (tmp_path / "sample.pdf").write_bytes(b"fixture")
     cases = load_cases(manifest)
     case = cases[0]
-    assert case.source_language is OCRLanguage.ENGLISH
+    assert case.source_language is Language.ENGLISH
     assert select_cases(cases)[0] == case
     assert select_cases(cases, sample_filename="SAMPLE.PDF") == [case]
     assert select_cases(cases, case_names=("SAMPLE", "sample.pdf")) == [case]
@@ -75,7 +75,7 @@ def test_artwork_case_definition_includes_digest(tmp_path) -> None:
         (manifest_case(style="unknown"), "Unknown sample style"),
         (manifest_case(style="text", artwork_sha256="a" * 64), "SHA-256"),
         (manifest_case(style="manga", artwork_sha256="not-a-digest"), "SHA-256"),
-        (manifest_case(source_language="unknown"), "'unknown' is not a valid OCRLanguage"),
+        (manifest_case(source_language="unknown"), "'unknown' is not a valid Language"),
         (manifest_case(pages=[]), "at least one reference page"),
         (manifest_case(pages=[{"source": "x", "translations": ["y"], "required_terms": ["!"]}]), "Required terms"),
     ],

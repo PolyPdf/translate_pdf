@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass, field
 
+from ...shared.language.model.language import Language
 from .constant import DEFAULT_OCR_WORKERS
 from .llm_ocr_config import LlmOcrConfig
 from .ocr_dpi import OCRDpi
-from .ocr_language import OCRLanguage
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class OCRConfig:
         minimum_image_coverage_for_ocr: Image area fraction that forces OCR.
     """
 
-    ocr_language: OCRLanguage = OCRLanguage.JAPANESE
+    ocr_language: Language = Language.JAPANESE
     ocr_dpi: OCRDpi = OCRDpi.MEDIUM
     max_workers: int = DEFAULT_OCR_WORKERS
     llm_ocr: LlmOcrConfig = field(default_factory=LlmOcrConfig)
@@ -37,8 +37,8 @@ class OCRConfig:
 
     def __post_init__(self) -> None:
         """Validate OCR provider settings and processing thresholds."""
-        if not isinstance(self.ocr_language, OCRLanguage):
-            raise TypeError("ocr_language must be an OCRLanguage member")
+        if not isinstance(self.ocr_language, Language):
+            raise TypeError("ocr_language must be a Language member")
         if not isinstance(self.ocr_dpi, OCRDpi):
             raise TypeError("ocr_dpi must be an OCRDpi member")
         if not isinstance(self.llm_ocr, LlmOcrConfig):

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 
 from ..model.benchmark_case import BenchmarkCase, SampleStyle
 from ..model.reference_page import ReferencePage
@@ -83,7 +83,7 @@ def _load_case(item: object, case_directory: Path) -> BenchmarkCase:
     return BenchmarkCase(
         name,
         pdf,
-        OCRLanguage(text(raw.get("source_language"))),
+        Language(text(raw.get("source_language"))),
         tuple(pages),
         groups,
         cast(SampleStyle, style),

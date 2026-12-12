@@ -6,9 +6,9 @@ from typing import cast
 
 import pymupdf
 
+from ....shared.language.model.language import Language
 from ...model.metadata import TextMetadata
 from ...model.ocr_config import OCRConfig
-from ...model.ocr_language import OCRLanguage
 from ...model.ocr_result import OcrResult
 from ...utils.layout_metadata import parse_layout_result
 from ...utils.metadata import extract_text_metadata
@@ -83,7 +83,13 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
                 observed_ocr,
                 force_ocr=force_ocr,
             )
-            result = parse_layout_result(json.loads(raw), page_number, ocr_attempted)
+            result = parse_layout_result(
+                json.loads(raw),
+                page_number,
+                ocr_attempted,
+                # Scans and artwork keep their lines: each may be a separate label.
+                paragraphs=not ocr_attempted and not page.get_images(full=True),
+            )
             if not result.text.strip() and native_text.strip():
                 raise ValueError("Layout returned no text for a native text page")
             return result
@@ -119,13 +125,13 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
         page: pymupdf.Page,
         *,
         dpi: int,
-        language: OCRLanguage,
+        language: Language,
         keep_ocr_text: bool,
     ) -> None:
         if self._requires_tesseract:
             tessdata = pymupdf.get_tessdata()
             if not tessdata or not (
-                Path(tessdata) / f"{language.value}.traineddata"
+                Path(tessdata) / f"{language.ocr_code}.traineddata"
             ).is_file():
                 raise RuntimeError(
                     "Configured Tesseract language data is unavailable"
@@ -137,7 +143,7 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
         ocr_api.exec_ocr(
             page,
             dpi=dpi,
-            language=language.value,
+            language=language.ocr_code,
             keep_ocr_text=keep_ocr_text,
         )
 
@@ -145,7 +151,7 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
     def _to_layout_json(
         api: LayoutAPI,
         page: pymupdf.Page,
-        language: OCRLanguage,
+        language: Language,
         dpi: int,
         ocr_function: OCRFunction,
         *,
@@ -159,7 +165,7 @@ class PyMuPDF4LLMProvider(PyMuPDFPageProvider):
             pages=[page.number],
             use_ocr=True,
             force_ocr=force_ocr,
-            ocr_language=language.value,
+            ocr_language=language.ocr_code,
             ocr_dpi=dpi,
             ocr_function=ocr_function,
             force_text=True,

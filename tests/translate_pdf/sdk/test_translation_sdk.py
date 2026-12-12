@@ -10,6 +10,7 @@ from translate_pdf.sdk.v1.utils import translation_sdk as sdk_module
 from translate_pdf.sdk.v1.utils.translation_sdk import TranslationSDK
 from translate_pdf.shared.config.database import DatabaseConfig
 from translate_pdf.shared.litellm.utils.token_usage import empty_token_usage
+from translate_pdf.shared.pdf.model.pdf_validation_error import PdfValidationError
 from translate_pdf.text2pdf.model.rendered_pdf import RenderedPdf
 from translate_pdf.translate.model.metadata import TranslationMetadata
 
@@ -38,6 +39,17 @@ def test_prepare_input_bytes_and_path(tmp_path: Path) -> None:
         client._prepare_input(source, tmp_path, "named.pdf")
     with pytest.raises(ValueError, match="end with .pdf"):
         client._prepare_input(b"pdf", tmp_path, "wrong.txt")
+
+
+def test_prepare_input_rejects_oversized_bytes_before_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sdk_module, "MAX_PDF_SIZE_BYTES", 3)
+
+    with pytest.raises(PdfValidationError, match="size limit"):
+        _sdk()._prepare_input(b"four", tmp_path, None)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_translate_cache_hit_returns_cached_result(

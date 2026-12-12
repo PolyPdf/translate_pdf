@@ -6,7 +6,7 @@ from translate_pdf.ocr2pdf.model.llm_ocr_response_error import LlmOcrResponseErr
 from translate_pdf.ocr2pdf.model.metadata import BoundingBox, PageMetadata, TextMetadata
 from translate_pdf.ocr2pdf.model.ocr_config import OCRConfig
 from translate_pdf.ocr2pdf.model.ocr_dpi import OCRDpi
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.shared.litellm.model.llm_config import LlmConfig
 from translate_pdf.shared.litellm.utils import api_key, token_usage
 from translate_pdf.shared.litellm.utils.payload import compact_json
@@ -22,7 +22,10 @@ def test_configuration_models_validate_options_and_derive_settings() -> None:
     assert LlmConfig("ollama_chat/model").resolved_api_base
     assert LlmConfig("deepseek/model").resolved_api_base
     assert LlmConfig("openai/model").resolved_api_base is None
-    assert LlmConfig("model", api_base="url").resolved_api_base == "url"
+    assert (
+        LlmConfig("model", api_base="https://api.example.com/v1").resolved_api_base
+        == "https://api.example.com/v1"
+    )
     assert LlmConfig("model", api_key="secret").public_settings["model"] == "model"
     for kwargs in (
         {"model": " "},
@@ -35,9 +38,8 @@ def test_configuration_models_validate_options_and_derive_settings() -> None:
     ):
         with pytest.raises(ValueError):
             LlmConfig(**kwargs)
-
     defaults = OCRConfig()
-    assert defaults.ocr_language is OCRLanguage.JAPANESE
+    assert defaults.ocr_language is Language.JAPANESE
     assert defaults.ocr_dpi is OCRDpi.MEDIUM
     for kwargs, error in (
         ({"ocr_language": "eng"}, TypeError),
@@ -77,6 +79,36 @@ def test_configuration_models_validate_options_and_derive_settings() -> None:
         with pytest.raises(error):
             Text2PdfConfig(**kwargs)
     assert Text2PdfConfig(background_opacity=0, box_padding_rem=0)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:8000/v1",
+        "http://10.0.0.5:8000/v1",
+        "http://ollama:11434/v1",
+        "http://ollama.local:11434/v1",
+        "https://api.example.com/v1",
+    ],
+)
+def test_llm_api_base_allows_tls_and_private_self_hosted_urls(endpoint: str) -> None:
+    assert LlmConfig("model", api_base=endpoint).resolved_api_base == endpoint
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://api.example.com/v1",
+        "ftp://ollama.local/v1",
+        "https://user:password@api.example.com/v1",
+        "http://[2001:4860:4860::8888]:8000/v1",
+        "https://api.example.com:99999/v1",
+    ],
+)
+def test_llm_api_base_rejects_insecure_or_invalid_urls(endpoint: str) -> None:
+    with pytest.raises(ValueError, match="api_base"):
+        LlmConfig("model", api_base=endpoint)
 
 
 def test_api_key_resolution() -> None:

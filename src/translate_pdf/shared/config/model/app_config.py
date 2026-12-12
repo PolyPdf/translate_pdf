@@ -7,6 +7,7 @@ from ....text2pdf.model.text2pdf_config import Text2PdfConfig
 from ....translate.model.translation_provider_config import TranslationProviderConfig
 from ....translate.model.translation_provider_type import TranslationProviderType
 from ...file_context.model.constant import DEFAULT_INPUT_PATH
+from ...language.model.language import Language
 from ...output.model.constant import DEFAULT_OUTPUT_PATH
 from .constant import DEFAULT_DOCUMENT_NAME, DEFAULT_TARGET_LANGUAGE
 from .end2end_config import End2EndConfig
@@ -26,8 +27,8 @@ class AppConfig:
     translation: TranslationProviderConfig = field(
         default_factory=TranslationProviderConfig
     )
-    source_language: str | None = None
-    target_language: str = DEFAULT_TARGET_LANGUAGE
+    source_language: Language | None = None
+    target_language: Language = DEFAULT_TARGET_LANGUAGE
     end2end: End2EndConfig = field(default_factory=End2EndConfig)
 
     @classmethod

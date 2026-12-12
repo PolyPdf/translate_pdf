@@ -8,7 +8,7 @@ from translate_pdf.end2end.model.benchmark_case import BenchmarkCase, SampleStyl
 from translate_pdf.end2end.model.page_result import PageResult
 from translate_pdf.end2end.model.reference_page import ReferencePage
 from translate_pdf.end2end.model.word_score import WordScore
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
+from translate_pdf.shared.language.model.language import Language
 from translate_pdf.shared.litellm.model.token_usage import TokenUsage
 
 
@@ -29,7 +29,7 @@ def make_case(
     translations: tuple[str, ...] = ("Hola mundo",),
     required_terms: tuple[str, ...] = (),
     synonyms: tuple[tuple[str, ...], ...] = (),
-    source_language: OCRLanguage = OCRLanguage.ENGLISH,
+    source_language: Language = Language.ENGLISH,
     style: SampleStyle = "text",
     artwork_sha256: str | None = None,
     pages: tuple[ReferencePage, ...] | None = None,

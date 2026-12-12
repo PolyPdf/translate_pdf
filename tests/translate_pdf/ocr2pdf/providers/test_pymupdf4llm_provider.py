@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from translate_pdf.ocr2pdf.model.ocr_config import OCRConfig
-from translate_pdf.ocr2pdf.model.ocr_language import OCRLanguage
 from translate_pdf.ocr2pdf.providers.pymupdf4llm import (
     py_mu_pdf4llm_provider as provider_module,
 )
@@ -16,6 +15,7 @@ from translate_pdf.ocr2pdf.providers.rapidocr.rapidocr_provider import RapidOCRP
 from translate_pdf.ocr2pdf.providers.rapidtess.rapidtess_provider import (
     RapidTessProvider,
 )
+from translate_pdf.shared.language.model.language import Language
 
 
 def _layout(page_number: int, text: str = "layout") -> str:
@@ -111,7 +111,7 @@ def test_layout_success_sets_and_resets_layout_and_tracks_ocr_attempt(
     assert result.text == "layout\n"
     assert result.ocr_attempted
     assert api.layout_states == [True, False]
-    assert called[0][1:] == (OCRConfig().ocr_dpi.value, OCRLanguage.JAPANESE, True)
+    assert called[0][1:] == (OCRConfig().ocr_dpi.value, Language.JAPANESE, True)
     assert api.request["force_ocr"] is False
 
 
@@ -174,7 +174,7 @@ def test_configured_ocr_checks_tesseract_and_uses_provider_adapter(
         provider._run_configured_ocr(
             page,
             dpi=250,
-            language=OCRLanguage.JAPANESE,
+            language=Language.JAPANESE,
             keep_ocr_text=True,
         )
 
@@ -187,7 +187,7 @@ def test_configured_ocr_checks_tesseract_and_uses_provider_adapter(
     provider._run_configured_ocr(
         page,
         dpi=250,
-        language=OCRLanguage.JAPANESE,
+        language=Language.JAPANESE,
         keep_ocr_text=False,
     )
     assert calls[0][1] == {"dpi": 250, "language": "jpn", "keep_ocr_text": False}
@@ -209,7 +209,7 @@ def test_rapid_ocr_skips_tesseract_and_provider_names_are_specific(
         lambda: pytest.fail("RapidOCR must not use Tesseract data"),
     )
     provider._run_configured_ocr(
-        FakePage(), dpi=150, language=OCRLanguage.JAPANESE, keep_ocr_text=True
+        FakePage(), dpi=150, language=Language.JAPANESE, keep_ocr_text=True
     )
     assert calls == ["called"]
 
@@ -242,7 +242,7 @@ def test_orphan_page_is_rejected_before_layout_request() -> None:
         PyMuPDF4LLMProvider._to_layout_json(
             layout_api,
             page,
-            OCRLanguage.JAPANESE,
+            Language.JAPANESE,
             300,
             lambda *_: None,
             force_ocr=False,

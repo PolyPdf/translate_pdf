@@ -36,6 +36,7 @@ from .lettering_story import (
 from .lettering_style import apply_lettering_emphasis
 from .llm_layout import evaluate_page_layout
 from .native_label_bounds import align_native_label_erasure
+from .native_source_bounds import align_native_source_bounds
 from .native_text_layout import build_native_text_layout
 from .ocr_layout_fallback import build_ocr_layout_fallback
 from .scanned_rows import measured_scan_layout
@@ -151,6 +152,10 @@ def _refine_page_layout(
     *,
     original_rotation: int,
 ) -> tuple[list[LayoutPlacement], str, dict[int, list[BoundingBox]]]:
+    if layout_source == "visual" and not original_rotation:
+        native = align_native_source_bounds(page, placements, ocr_page, config)
+        if native is not None:
+            return native, "native_source_bounds", {}
     if layout_source in {"visual", "ocr_boxes"}:
         placements, layout_source = _refine_scan_layout(
             page,

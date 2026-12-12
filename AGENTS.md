@@ -13,10 +13,12 @@
   - `database/00_init.sql` creates the application role.
   - `database/01_schema.sql` creates core enums, tables, indexes, functions, triggers, and grants.
   - `database/03_data.sql` inserts or updates seed data required by the application.
-  - `database/04_end2end.sql` creates benchmark tables and grants only when `DEV_MODE=True`.
+  - `database/04_end2end.sql` creates benchmark tables and grants unconditionally.
 - Put core schema changes in `01_schema.sql`, required seed data in `03_data.sql`, and end-to-end-only objects in `04_end2end.sql`. Do not add separate numbered migration files.
 - Keep seed inserts out of `01_schema.sql` and create the schema before inserting seed data.
 - Treat these scripts as fresh-database bootstrap files executed in filename order by PostgreSQL Compose initialization; they do not upgrade existing databases.
+- Any change to a SQL file under `database/` must also update `database/setup_server.sql` in the same task. It is the
+  manual-setup copy of these scripts and Compose does not execute it.
 
 ## Persistence and artifacts
 

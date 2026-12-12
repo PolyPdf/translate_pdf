@@ -11,13 +11,16 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
       APP_USER: ${APP_USER:?APP_USER is required}
       APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD is required}
-      DEV_MODE: ${DEV_MODE:-False}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
 #    [!] - Dev only
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - ./database:/docker-entrypoint-initdb.d:ro
+      # Mount only the bootstrap scripts; setup_server.sql is for manual setup.
+      - ./database/00_init.sql:/docker-entrypoint-initdb.d/00_init.sql:ro
+      - ./database/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/03_data.sql:/docker-entrypoint-initdb.d/03_data.sql:ro
+      - ./database/04_end2end.sql:/docker-entrypoint-initdb.d/04_end2end.sql:ro
       - ${POSTGRES_DATA_DIR:-./data/db-data}:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]

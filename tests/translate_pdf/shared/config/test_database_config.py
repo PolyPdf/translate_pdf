@@ -40,3 +40,29 @@ def test_connect_timeout_defaults_and_valid_value(settings: dict[str, str], expe
 def test_connect_timeout_rejects_bad_values(settings: dict[str, str], message: str) -> None:
     with pytest.raises(RuntimeError, match=message):
         database._read_connect_timeout(settings)
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost", "127.0.0.1", "::1", "db.example.com"],
+)
+def test_database_sslmode_is_unset_by_default(host: str) -> None:
+    settings = {
+        "DB_HOST": host,
+        "POSTGRES_DB": "db",
+        "APP_USER": "user",
+        "APP_PASSWORD": "password",
+    }
+
+    assert database.DatabaseConfig.from_settings(settings).sslmode is None
+
+
+def test_database_sslmode_can_be_overridden() -> None:
+    settings = {
+        "DB_HOST": "db.example.com",
+        "DB_SSLMODE": "require",
+        "POSTGRES_DB": "db",
+        "APP_USER": "user",
+        "APP_PASSWORD": "password",
+    }
+
+    assert database.DatabaseConfig.from_settings(settings).sslmode == "require"
